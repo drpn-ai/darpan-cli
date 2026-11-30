@@ -278,6 +278,10 @@
     "writes": false,
     "inputs": [
       {
+        "name": "includeArchived",
+        "required": false
+      },
+      {
         "name": "query",
         "required": false
       },
@@ -307,6 +311,17 @@
       {
         "name": "variables",
         "required": false
+      }
+    ]
+  },
+  {
+    "method": "facade.HotWaxOmsFacadeServices.restore#HotWaxOmsRestSourceConfig",
+    "description": "DAR-BE-420: bring a binned HotWax OMS source configuration back from the bin, with its kept data and endpoint settings. Owner only. The automations its delete paused stay paused, so a restore never fires a run.",
+    "writes": true,
+    "inputs": [
+      {
+        "name": "omsRestSourceConfigId",
+        "required": true
       }
     ]
   },
@@ -1046,6 +1061,12 @@
     "inputs": []
   },
   {
+    "method": "facade.SettingsFacadeServices.list#BinnedConnections",
+    "description": "DAR-BE-420: the active tenant's connections in the bin, across every connector, newest first, so a CLI user can find one and restore it (P3), and the tenant's bin window (the app's delete confirmation says it). Masked: each entry is only its type, id, name, archivedDate and the restore method; never a credential or a credential field's name (ConnectionBin.LISTED_FIELDS).",
+    "writes": false,
+    "inputs": []
+  },
+  {
     "method": "facade.SettingsFacadeServices.list#EnumOptions",
     "description": "List enum options for frontend dropdowns using fallback-friendly labels.",
     "writes": false,
@@ -1096,6 +1117,10 @@
     "writes": false,
     "inputs": [
       {
+        "name": "includeArchived",
+        "required": false
+      },
+      {
         "name": "query",
         "required": false
       },
@@ -1136,6 +1161,17 @@
       {
         "name": "variables",
         "required": false
+      }
+    ]
+  },
+  {
+    "method": "facade.ShopifyFacadeServices.restore#ShopifyAuthConfig",
+    "description": "DAR-BE-420: bring a binned Shopify store back from the bin, with its kept data and endpoint settings. Owner only. The automations its delete paused stay paused, so a restore never fires a run.",
+    "writes": true,
+    "inputs": [
+      {
+        "name": "shopifyAuthConfigId",
+        "required": true
       }
     ]
   },
@@ -3023,6 +3059,28 @@
     "inputs": [
       {
         "name": "reconciliationRunResultId",
+        "required": true
+      }
+    ]
+  },
+  {
+    "method": "facade.SettingsFacadeServices.restore#NsAuthConfig",
+    "description": "DAR-BE-420: bring a binned NetSuite auth profile back from the bin, with its kept data and endpoint settings. Owner only. The automations its delete paused stay paused, so a restore never fires a run.",
+    "writes": true,
+    "inputs": [
+      {
+        "name": "nsAuthConfigId",
+        "required": true
+      }
+    ]
+  },
+  {
+    "method": "facade.SettingsFacadeServices.restore#SftpServer",
+    "description": "DAR-BE-420: bring a binned SFTP server back from the bin. Owner only. The automations its delete paused stay paused, so a restore never fires a run.",
+    "writes": true,
+    "inputs": [
+      {
+        "name": "sftpServerId",
         "required": true
       }
     ]
