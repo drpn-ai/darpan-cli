@@ -175,6 +175,11 @@ contains "a symlinked install directory still prints output" "$out" "Usual path:
 out=$(/bin/sh "$CLI" help 2>&1)
 contains "help lists the data and action group" "$out" "darpan guide"
 case "$out" in *DARPAN_GQL_KEY*) bad "help no longer mentions DARPAN_GQL_KEY" "found" ;; *) ok "help no longer mentions DARPAN_GQL_KEY" ;; esac
+contains "help names per-command help" "$out" "darpan <command> --help"
+out=$(/bin/sh "$CLI" help query run 2>&1)
+contains "help <command> shows that command's flags" "$out" "--connection <text>"
+out=$(/bin/sh "$CLI" help up 2>&1)
+contains "help <workspace command> keeps the workspace help" "$out" "darpan up [--dir <path>]"
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

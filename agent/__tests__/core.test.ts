@@ -37,6 +37,23 @@ async function go(argv: string[], dir: string, handlers: Record<string, any>, ex
 
 const start = () => ({ ok: true, deviceCode: 'DEV', userCode: 'BCDF-2345', verificationUrl: `${URL_}/cli-login`, verificationPath: '/cli-login', expiresInSeconds: 600, intervalSeconds: 3 })
 
+test('<command> --help shows that command\'s usage and flags; bare --help the command list', async () => {
+  const dir = tmpDir()
+  const q = await run(['query', 'run', '--help'], { env: { DARPAN_CONFIG_DIR: dir } })
+  assert.equal(q.exitCode, EXIT.ok)
+  assert.match(q.stdout, /^darpan query run --connection <id>/)
+  for (const flag of ['--connection <text>', '--suiteql <text>', '--graphql <text>', '--variables <json>', '--limit <n>', '--offset <n>', '--tenant <id>']) assert.ok(q.stdout.includes(flag), flag)
+  assert.match(q.stdout, /--connection <text> +A connectionId from `darpan systems` \(required\)/)
+  assert.doesNotMatch(q.stdout, /Commands:/)
+  const shown = await run(['findings', 'show', '--help'], { env: { DARPAN_CONFIG_DIR: dir } })
+  assert.match(shown.stdout, /<id> +Finding id/, 'a positional input is listed as a word, not a flag')
+  assert.equal((await run(['help', 'query', 'run'], { env: { DARPAN_CONFIG_DIR: dir } })).stdout, q.stdout)
+  const general = await run(['--help'], { env: { DARPAN_CONFIG_DIR: dir } })
+  assert.match(general.stdout, /Commands:/)
+  assert.match(general.stdout, /darpan <command> --help/)
+  assert.match((await run(['nonsense', '--help'], { env: { DARPAN_CONFIG_DIR: dir } })).stdout, /Commands:/)
+})
+
 test('login polls until approved and saves a 0600 config', async () => {
   const dir = join(tmpDir(), 'cfg')
   const polls = [{ ok: true, status: 'PENDING' }, { ok: true, status: 'PENDING' }, { ok: true, status: 'APPROVED', authToken: 'SECRET-KEY', authTokenHeaderName: 'login_key', authTokenExpiresInSeconds: 3600, username: 'a@b.c' }]

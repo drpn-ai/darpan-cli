@@ -825,22 +825,29 @@ const findingsShow: Command = {
   },
 }
 
+const BY_ORDER_STATES = ['open', 'acknowledged', 'all']
+
 const findingsByOrder: Command = {
   name: 'findings by-order',
-  summary: 'findings by-order [--audit <code>] [--statement R] [--period P]   open findings, one per order',
+  summary: 'findings by-order [--audit <code>] [--statement R] [--period P] [--state open|acknowledged|all]   open findings, one row per order',
   description:
-    'Every open finding of one audit, one row per order with its lines under it and the line holding it up named, each with its statement, category and cause in words: the audit page\'s board past its 50, and its export. Leave out --statement for every statement, --period for every period.',
+    'Every open finding of one audit: one row per order with its lines folded under it and the line holding it up named, and one row per finding that is not about an order (a return, a credit memo), each with its statement, category and cause in words: the audit page\'s board past its 50, and its export. --state open (the default) leaves out the rows acknowledged today, as the report\'s open count does; acknowledged gives only those, all gives both. Leave out --statement for every statement, --period for every period.',
   input: {
     type: 'object',
     properties: {
       audit: AUDIT_PROP,
       statement: { type: 'string', description: 'One statement id, such as R2; every statement when left out' },
       period: { type: 'string', description: 'The report period, e.g. 2026-10; every period when left out' },
+      state: { type: 'string', description: 'open (default): not acknowledged today; acknowledged: only those; all: both' },
     },
   },
   tenant: 'required',
   async run(ctx, args) {
     const params = auditParams(args, { statement: true, period: true })
+    const state = text(args.state) ?? 'open'
+    if (!BY_ORDER_STATES.includes(state)) throw usageError('--state is open, acknowledged or all', 'example: --state acknowledged')
+    // The service reads a blank state as every row.
+    if (state !== 'all') params.state = state
     const listed = await ctx.session.call<Row>(`${AUDIT}.get#AuditFindingsByOrder`, params)
     return { ...params, findings: asRows(listed.findings) }
   },

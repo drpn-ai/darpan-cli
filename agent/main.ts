@@ -77,9 +77,26 @@ export function helpText(): string {
     '  guide   how to use darpan well (the usual path, limits, roles)',
     '  mcp     serve every command above as MCP tools over stdio (claude mcp add darpan -- darpan mcp)',
     '',
+    'darpan <command> --help shows one command\'s flags.',
     'Output is JSON on stdout. Errors are JSON on stderr: {"error": ..., "next": ...}.',
     'Exit codes: 0 ok, 1 unreachable, 2 usage, 3 not signed in, 4 throttled, 5 failed, 7 not allowed.',
   ].join('\n')
+}
+
+const VALUE_HINT: Record<string, string> = { string: '<text>', number: '<n>', integer: '<n>', object: '<json>', array: '<json>' }
+
+/** One command's usage: its summary line, what it does, then its words and flags from its input schema. */
+export function commandHelp(command: Command): string {
+  const positional = new Set(command.positional ?? [])
+  const required = new Set(command.input.required ?? [])
+  const row = (left: string, description = '', name = '') => `  ${left.padEnd(24)} ${description}${required.has(name) ? ' (required)' : ''}`.trimEnd()
+  const props = Object.entries(command.input.properties)
+  const words = props.filter(([name]) => positional.has(name)).map(([name, spec]) => row(`<${name}>`, spec.description, name))
+  const flags = props.filter(([name]) => !positional.has(name))
+    .map(([name, spec]) => row(spec.type === 'boolean' ? `--${kebab(name)}` : `--${kebab(name)} ${VALUE_HINT[spec.type]}`, spec.description, name))
+  if (command.tenant !== 'none') flags.push(row('--tenant <id>', 'This call only, in place of the saved `darpan tenant use`'))
+  return [`darpan ${command.summary}`, '', command.description,
+    ...(words.length ? ['', 'Words:', ...words] : []), ...(flags.length ? ['', 'Flags:', ...flags] : [])].join('\n')
 }
 
 export interface RunOutput {
@@ -158,7 +175,10 @@ export async function run(argv: string[], options: RunOptions): Promise<RunOutpu
   // Two passes: the first finds the command; the second reads the flags with that command's boolean inputs, so a
   // boolean flag never swallows the word after it (`--differences 100`, `--reverse R2`).
   const first = parseArgs(argv)
-  if (first.flags.help || first.positionals.length === 0 || first.positionals[0] === 'help') return { exitCode: EXIT.ok, stdout: helpText(), stderr: '' }
+  if (first.flags.help || first.positionals.length === 0 || first.positionals[0] === 'help') {
+    const asked = matchCommand(first.positionals[0] === 'help' ? first.positionals.slice(1) : first.positionals)
+    return { exitCode: EXIT.ok, stdout: asked ? commandHelp(asked.command) : helpText(), stderr: '' }
+  }
   if (first.positionals[0] === 'guide') return { exitCode: EXIT.ok, stdout: GUIDE, stderr: '' }
   if (first.positionals[0] === 'mcp') return fail('`darpan mcp` serves over stdio and is started by an MCP client.', EXIT.usage, 'run `claude mcp add darpan -- darpan mcp`')
   const found = matchCommand(first.positionals)

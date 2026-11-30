@@ -67,7 +67,7 @@ darpan guide                         # the usual path, limits and roles
 | `darpan result <id\|file>` | Read a run's result, or only its differences |
 | `darpan audits` / `report` | The tenant's audits; an audit's report for one morning, as the audit page shows it |
 | `darpan findings list` / `findings show <id>` | Audit findings, filtered and paged; one finding in full, every record field the page shows |
-| `darpan findings by-order` / `findings recheck <id>` | Every open finding, one per order, past the report's 50; re-check one finding now (the page's Re-check) |
+| `darpan findings by-order` / `findings recheck <id>` | Every open finding past the report's 50: one row per order (its lines folded in), one per return or credit memo; acknowledged rows only with `--state acknowledged` or `all`. Re-check one finding now (the page's Re-check) |
 | `darpan audit settings` / `audit progress` | An audit's statements, checks and schedule; what its checks are doing while it runs |
 | `darpan audit extracts --check C --period P [--system S]` | What each system's read wrote for a check on one morning; `--system` returns that file |
 | `darpan month export --month YYYY-MM` | A month's open findings as one JSON document |
