@@ -414,7 +414,7 @@ function describeSources(run: Row): Row[] {
     label: text(o.label),
     side: text(o.fileSide),
     source: text(o.sourceTypeLabel),
-    connectionId: text(o.sourceConfigId) ?? text(o.nsRestletConfigId),
+    connectionId: text(o.sourceConfigId),
     idField: text(o.idFieldExpression),
   }))
 }
@@ -440,7 +440,7 @@ const runSummary = (run: Row) => ({
 })
 
 const readsConnection = (run: Row, connectionId: string) =>
-  asRows(run.systemOptions).some((o) => o.sourceConfigId === connectionId || o.nsRestletConfigId === connectionId)
+  asRows(run.systemOptions).some((o) => o.sourceConfigId === connectionId)
 
 const describe: Command = {
   name: 'describe',

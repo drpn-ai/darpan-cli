@@ -855,53 +855,6 @@
     ]
   },
   {
-    "method": "facade.ReconciliationFacadeServices.run#GenericDiff",
-    "description": "Run the generic diff flow using text-based file payloads suitable for darpan-ui JSON-RPC calls.",
-    "writes": true,
-    "inputs": [
-      {
-        "name": "reconciliationMappingId",
-        "required": true
-      },
-      {
-        "name": "file1Name",
-        "required": false
-      },
-      {
-        "name": "file1Text",
-        "required": false
-      },
-      {
-        "name": "file2Name",
-        "required": false
-      },
-      {
-        "name": "file2Text",
-        "required": false
-      },
-      {
-        "name": "file1SystemEnumId",
-        "required": false
-      },
-      {
-        "name": "file2SystemEnumId",
-        "required": false
-      },
-      {
-        "name": "hasHeader",
-        "required": false
-      },
-      {
-        "name": "sparkMaster",
-        "required": false
-      },
-      {
-        "name": "sparkAppName",
-        "required": false
-      }
-    ]
-  },
-  {
     "method": "facade.ReconciliationFacadeServices.run#Reconciliation",
     "description": "DAR-UI-048. Start a run's flowchart. Returns at once with the execution id; the walk runs in the background and get#ReconciliationExecution follows it.",
     "writes": true,
@@ -1075,17 +1028,6 @@
     ]
   },
   {
-    "method": "facade.SettingsFacadeServices.get#LlmSettings",
-    "description": "Get LLM provider settings with stored-secret indicators.",
-    "writes": false,
-    "inputs": [
-      {
-        "name": "llmProvider",
-        "required": false
-      }
-    ]
-  },
-  {
     "method": "facade.SettingsFacadeServices.get#NotificationRoutes",
     "description": "DAR-UI-123. The active tenant's chat spaces and, for each thing that posts to chat, the one space it posts to: the streaks messages, each audit's run update, each automation (paused ones too, archived ones not) and each deployed script. Notify-me subscriptions and each user's default space are personal and not listed.",
     "writes": false,
@@ -1205,16 +1147,12 @@
   },
   {
     "method": "facade.SlackFacadeServices.list#SlackChannels",
-    "description": "One page of channels from a connected workspace, for the chat-space channel picker. Paginated rather than exhaustive: conversations.list is rate-limit Tier 2 and a large workspace has thousands of channels.",
+    "description": "Every channel of a connected workspace, for the chat-space channel picker: all pages are read (Slack filters after taking a page, so one page comes back short), and a workspace past the read's cap is told so in a message, never shown a silent subset.",
     "writes": false,
     "inputs": [
       {
         "name": "slackInstallId",
         "required": true
-      },
-      {
-        "name": "cursor",
-        "required": false
       }
     ]
   },
@@ -1441,7 +1379,7 @@
   },
   {
     "method": "facade.AgentChangeFacadeServices.list#BrainChangeTickets",
-    "description": "The active tenant's tickets, newest first.",
+    "description": "The active tenant's tickets, newest first. Editors and admins only (OC161, Aditi 2026-11-28): a ticket holds another person's words from their agent chat.",
     "writes": false,
     "inputs": [
       {
