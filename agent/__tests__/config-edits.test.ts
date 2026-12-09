@@ -88,6 +88,13 @@ test('treeChanges names added, removed and changed nodes by key', () => {
   assert.equal(c.unchanged, 0)
 })
 
+test('treeChanges carries a node\'s owner, so handing rows to another check is a change the save sends (DAR-BE-444)', () => {
+  const handed = { ...node9, outcome: 'EXPECTED', owner: 'approved-orders-not-in-netsuite' }
+  const c = treeChanges([{ ...node9, outcome: 'EXPECTED' }], [handed])
+  assert.deepEqual(c.changed, [{ key: '9', fields: { owner: { from: null, to: 'approved-orders-not-in-netsuite' } } }])
+  assert.equal(treeChanges([handed], [handed]).unchanged, 1)
+})
+
 test('conclusions code makes a tenant code by label', async () => {
   const r = await go(['conclusions', 'code', '--label', 'Backordered at the store'], { [NEW_CODE]: () => ({ ok: true, conclusionEnumId: 'CONC_9' }) })
   assert.equal(r.exitCode, 0, r.stderr)

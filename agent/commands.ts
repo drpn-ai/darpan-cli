@@ -81,7 +81,7 @@ export function spawnOpen(url: string): void {
 const KNOWN_APP_HOSTS: Record<string, string> = {
   'api.drpn.ai': 'app.drpn.ai',
   'api-next.drpn.ai': 'app.drpn.ai',
-  'api-uat.drpn.ai': 'app-uat.drpn.ai',
+  'uat-aws.drpn.ai': 'app-uat.drpn.ai',
   'sm-darpan-maarg.hotwax.io': 'sm-darpan.hotwax.io',
 }
 
@@ -395,6 +395,31 @@ async function listConnections(ctx: Ctx): Promise<{ connections: Connection[]; u
   return { connections, unavailable }
 }
 
+// DRP-165 / DRP-180: each system numbers its connections on its own, so HotWax OMS and Shopify can both have
+// 100003. A bare id names a connection only when one system has it; `system:id` names it either way.
+const SYSTEM_PREFIXES: Record<string, SystemKind['system']> = { netsuite: 'NetSuite', ns: 'NetSuite', hotwax: 'HotWax OMS', hotwaxoms: 'HotWax OMS', oms: 'HotWax OMS', shopify: 'Shopify' }
+const REF_PREFIX: Record<SystemKind['system'], string> = { NetSuite: 'netsuite', 'HotWax OMS': 'hotwax', Shopify: 'shopify' }
+const connectionRef = (c: Connection) => `${REF_PREFIX[c.system]}:${c.connectionId}`
+
+/** The connection `raw` names, and the handle to show back: the bare id, or system:id when another system shares it. */
+async function resolveConnection(ctx: Ctx, raw: string): Promise<{ found: Connection; handle: string }> {
+  const { connections } = await listConnections(ctx)
+  const colon = raw.indexOf(':')
+  const system = colon > 0 ? SYSTEM_PREFIXES[raw.slice(0, colon).toLowerCase().replace(/[^a-z]/g, '')] : undefined
+  const id = system ? raw.slice(colon + 1).trim() : raw
+  const sameId = connections.filter((c) => c.connectionId === id)
+  const matches = system ? sameId.filter((c) => c.system === system) : sameId
+  if (matches.length === 1) {
+    const found = matches[0]!
+    return { found, handle: sameId.length > 1 ? connectionRef(found) : id }
+  }
+  if (matches.length > 1) {
+    throw usageError(`Connection ${id} is in more than one system: ${matches.map((c) => `${connectionRef(c)} (${c.name})`).join(', ')}.`, `name one, e.g. ${connectionRef(matches[matches.length - 1]!)}`)
+  }
+  if (colon > 0 && !system) throw usageError(`"${raw.slice(0, colon)}" is not a system.`, 'prefix the id with netsuite:, hotwax: or shopify:, or give the bare id')
+  throw usageError(`"${raw}" is not one of your connections.`, 'run `darpan systems` and use a connectionId from it')
+}
+
 const systems: Command = {
   name: 'systems',
   summary: 'systems                                 your NetSuite, HotWax OMS and Shopify connections',
@@ -439,32 +464,34 @@ const runSummary = (run: Row) => ({
   sources: describeSources(run),
 })
 
-const readsConnection = (run: Row, connectionId: string) =>
-  asRows(run.systemOptions).some((o) => o.sourceConfigId === connectionId)
+/** A saved run reads this connection: same id, and the same config type when the run stores one. */
+const readsConnection = (run: Row, connection: Connection) => {
+  const configType = SYSTEM_KINDS.find((k) => k.system === connection.system)!.configType
+  return asRows(run.systemOptions).some((o) => o.sourceConfigId === connection.connectionId && (!o.sourceConfigType || o.sourceConfigType === configType))
+}
 
 const describe: Command = {
   name: 'describe',
   summary: 'describe <connectionId>                 what a connection holds and how to query it',
   description:
-    'Explains one connection from `systems`: for NetSuite its queryable record types and saved SuiteQL queries, for HotWax OMS or Shopify its GraphQL schema, plus the saved runs that read it and the exact `darpan query run` flags to ask it a fresh question. Use it before writing a query.',
-  input: { type: 'object', properties: { connectionId: { type: 'string', description: 'A connectionId from `darpan systems`' } }, required: ['connectionId'] },
+    'Explains one connection from `systems`: for NetSuite its queryable record types and saved SuiteQL queries, for HotWax OMS or Shopify its GraphQL schema, plus the saved runs that read it and the exact `darpan query run` flags to ask it a fresh question. Use it before writing a query. When two systems share an id, name the system: shopify:100003.',
+  input: { type: 'object', properties: { connectionId: { type: 'string', description: 'A connectionId from `darpan systems`, or system:id (netsuite:, hotwax:, shopify:) when two systems share it' } }, required: ['connectionId'] },
   tenant: 'required',
   positional: ['connectionId'],
   async run(ctx, args) {
     const id = String(args.connectionId ?? '').trim()
     if (!id) throw usageError('describe needs a connectionId.', 'run `darpan systems`')
-    const { connections } = await listConnections(ctx)
-    const found = connections.find((c) => c.connectionId === id)
-    if (!found) throw usageError(`"${id}" is not one of your connections.`, 'run `darpan systems` and use a connectionId from it')
-    const savedRuns = (await allSavedRuns(ctx)).filter((r) => readsConnection(r, id)).map(runSummary)
-    const base = { system: found.system, connectionId: id, name: found.name }
+    const { found, handle } = await resolveConnection(ctx, id)
+    const connectionId = found.connectionId
+    const savedRuns = (await allSavedRuns(ctx)).filter((r) => readsConnection(r, found)).map(runSummary)
+    const base = { system: found.system, connectionId, name: found.name }
 
     if (found.system === 'NetSuite') {
       const options = await ctx.session.call<Row>('facade.NetSuiteQueryFacadeServices.get#NsSuiteQlQueryOptions', {})
       const queries = await ctx.session.call<Row>('facade.NetSuiteQueryFacadeServices.list#NsSuiteQlSourceQueries', {})
       return {
         ...base,
-        howToQuery: `darpan query run --connection ${id} --suiteql "<SELECT ...>" [--limit 200] [--offset 0]   (one read-only SELECT; up to 2,000 rows a call)`,
+        howToQuery: `darpan query run --connection ${handle} --suiteql "<SELECT ...>" [--limit 200] [--offset 0]   (one read-only SELECT; up to 2,000 rows a call)`,
         savedRuns,
         recordTypes: options.options ?? {},
         savedQueries: asRows(queries.queries),
@@ -476,7 +503,7 @@ const describe: Command = {
     try {
       const result = await ctx.session.call<Row>(
         isOms ? 'facade.HotWaxOmsFacadeServices.get#OmsGraphqlSchema' : 'facade.ShopifyFacadeServices.get#ShopifyGraphqlSchema',
-        isOms ? { omsRestSourceConfigId: id } : { shopifyAuthConfigId: id },
+        isOms ? { omsRestSourceConfigId: connectionId } : { shopifyAuthConfigId: connectionId },
       )
       schema = result.schema ?? null
     } catch (error) {
@@ -485,7 +512,7 @@ const describe: Command = {
     }
     return {
       ...base,
-      howToQuery: `darpan query run --connection ${id} --graphql "<query>" [--variables '<json>']   (read-only GraphQL; answers over 5 MB are refused, so ask for fewer fields)`,
+      howToQuery: `darpan query run --connection ${handle} --graphql "<query>" [--variables '<json>']   (read-only GraphQL; answers over 5 MB are refused, so ask for fewer fields)`,
       savedRuns,
       schema,
       ...(schemaUnavailable ? { schemaUnavailable } : {}),
@@ -606,6 +633,8 @@ const ENDED_OK: Record<string, string | undefined> = {
   AUT_STAT_SUCCESS: undefined,
   AUT_STAT_NO_DATA: 'The run finished but found no input data to compare.',
   AUT_STAT_SKIP_DUP: 'The run was skipped as a duplicate of one already done.',
+  // DAR-BE-415 (Aditi 2026-12-09): a partial run exits like success; Darpan's alerts room carries the error
+  AUT_STAT_PARTIAL: 'The run finished, but some records were not checked.',
 }
 const ENDED_BAD: Record<string, string> = {
   AUT_STAT_FAILED: 'failed',
@@ -801,7 +830,7 @@ const findingsList: Command = {
   input: { type: 'object', properties: FINDINGS_PROPS },
   tenant: 'required',
   async run(ctx, args) {
-    return listFindings(ctx.session, buildFindingsQuery(args))
+    return listFindings(ctx.session, buildFindingsQuery(args), ctx.sleep)
   },
 }
 
@@ -962,7 +991,7 @@ const monthExport: Command = {
   },
   tenant: 'required',
   async run(ctx, args) {
-    return listFindings(ctx.session, monthExportQuery(args))
+    return listFindings(ctx.session, monthExportQuery(args), ctx.sleep)
   },
 }
 
@@ -1038,7 +1067,7 @@ const queryRun: Command = {
   input: {
     type: 'object',
     properties: {
-      connection: { type: 'string', description: 'A connectionId from `darpan systems`' },
+      connection: { type: 'string', description: 'A connectionId from `darpan systems`, or system:id (netsuite:, hotwax:, shopify:) when two systems share it' },
       suiteql: { type: 'string', description: 'NetSuite SuiteQL (SELECT or WITH)' },
       graphql: { type: 'string', description: 'GraphQL query for HotWax OMS or Shopify' },
       variables: { type: 'object', description: 'GraphQL variables as a JSON object' },
@@ -1067,15 +1096,13 @@ const queryRun: Command = {
     if (query === '-') query = readStdinText(process.stdin.isTTY, ctx.stdin ?? (() => readFileSync(0, 'utf8')))
     if (!query.trim() || query === 'true') throw usageError(`--${hasSql ? 'suiteql' : 'graphql'} needs the query text (or - for standard input).`, 'pass the query as the flag value')
 
-    const { connections } = await listConnections(ctx)
-    const found = connections.find((c) => c.connectionId === id)
-    if (!found) throw usageError(`"${id}" is not one of your connections.`, 'run `darpan systems` and use a connectionId from it')
+    const { found, handle } = await resolveConnection(ctx, id)
     const sqlSystem = found.system === 'NetSuite'
-    if (hasSql && !sqlSystem) throw usageError(`${found.system} connection ${id} takes --graphql, not --suiteql.`, `darpan query run --connection ${id} --graphql '<query>'`)
-    if (hasGql && sqlSystem) throw usageError(`NetSuite connection ${id} takes --suiteql, not --graphql.`, `darpan query run --connection ${id} --suiteql '<SELECT ...>'`)
+    if (hasSql && !sqlSystem) throw usageError(`${found.system} connection ${handle} takes --graphql, not --suiteql.`, `darpan query run --connection ${handle} --graphql '<query>'`)
+    if (hasGql && sqlSystem) throw usageError(`NetSuite connection ${handle} takes --suiteql, not --graphql.`, `darpan query run --connection ${handle} --suiteql '<SELECT ...>'`)
 
     const target = QUERY_METHOD[found.system]
-    const params: Row = { [target.idParam]: id }
+    const params: Row = { [target.idParam]: found.connectionId }
     if (sqlSystem) {
       params.sql = query
       if (limit !== undefined) params.limit = limit
@@ -1098,7 +1125,7 @@ const queryRun: Command = {
 const CONCLUSIONS = 'facade.RunConclusionFacadeServices'
 const MAX_TREE = 500_000
 /** The node fields save#RunConclusions reads; `label` is the code's name, shown by `show`, never sent back. */
-const NODE_FIELDS = ['key', 'parent', 'conclusion', 'bucket', 'question', 'fix', 'outcome', 'engine', 'suggestedFilterJson', 'conditions'] as const
+const NODE_FIELDS = ['key', 'parent', 'conclusion', 'bucket', 'question', 'fix', 'outcome', 'engine', 'suggestedFilterJson', 'owner', 'conditions'] as const
 const CONDITION_FIELDS = ['subject', 'presence', 'keyScope', 'quantifier', 'field', 'operator', 'values', 'checkLabel'] as const
 
 const savedRunIdOf = (value: unknown, command: string): string => {
@@ -1144,7 +1171,7 @@ const conclusionsShow: Command = {
   name: 'conclusions show',
   summary: 'conclusions show <savedRunId>          a run\'s conclusion tree, in the shape `conclusions save` takes',
   description:
-    'A run\'s conclusion tree in order: each node\'s key, parent, cause code and its label, bucket, fix text, outcome (EXPECTED/HIDE) and conditions, plus the run\'s lookups, the tenant\'s cause catalog and the condition vocabulary (buckets, operators, presence, key scopes, quantifiers). Save the `conclusions` list to a file, edit it, and give it to `conclusions save`. Read only.',
+    'A run\'s conclusion tree in order: each node\'s key, parent, cause code and its label, bucket, fix text, outcome (EXPECTED/HIDE), owner (on an EXPECTED node, the checkCode of the check that reports its rows) and conditions, plus the run\'s lookups, the tenant\'s cause catalog and the condition vocabulary (buckets, operators, presence, key scopes, quantifiers). Save the `conclusions` list to a file, edit it, and give it to `conclusions save`. Read only.',
   input: { type: 'object', properties: { savedRunId: { type: 'string', description: 'The run, e.g. RS_100515; `darpan audit settings` names each check\'s run' } }, required: ['savedRunId'] },
   tenant: 'required',
   positional: ['savedRunId'],

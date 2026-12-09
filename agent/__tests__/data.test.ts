@@ -158,6 +158,14 @@ test('run wait polls until done and exits 5 on a failed run', async () => {
   assert.match(r.stderr, /NetSuite refused the query/)
 })
 
+test('run wait exits like success on a run that left records unchecked, and says so (DAR-BE-415)', async () => {
+  const r = await go(['run', 'wait', 'RUN9'], { [RUN_STATUS]: () => ({ ok: true, statusEnumId: 'AUT_STAT_PARTIAL' }) })
+  assert.equal(r.exitCode, 0, r.stderr)
+  const out = JSON.parse(r.stdout)
+  assert.equal(out.statusEnumId, 'AUT_STAT_PARTIAL')
+  assert.match(out.note, /some records were not checked/)
+})
+
 test('run wait returns the status once the run succeeded, and gives up at the timeout', async () => {
   const done = ['AUT_STAT_PENDING', 'AUT_STAT_SUCCESS']
   const ok = await go(['run', 'wait', 'RUN9'], { [RUN_STATUS]: () => ({ ok: true, statusEnumId: done.shift(), progressPercent: 100 }) })
@@ -226,6 +234,63 @@ test('findings --all stops when the cursor does not move', async () => {
   const r = await go(['findings', 'list', '--all'], { graphql: () => gqlReply([], true, 'same') })
   assert.equal(r.exitCode, EXIT.failed)
   assert.match(r.stderr, /cursor did not move/)
+})
+
+// DAR-CLI-010: Gorjana's 149 pages drained the 1000-point bucket in ~19 back-to-back pages and the walk died exit 5.
+const costed = (reply: any, currentlyAvailable: number, requestedQueryCost = 51) => ({
+  ...reply,
+  extensions: { cost: { requestedQueryCost, actualQueryCost: requestedQueryCost, throttleStatus: { maximumAvailable: 1000, currentlyAvailable, restoreRate: 50 } } },
+})
+const throttledReply = (currentlyAvailable: number) => ({
+  data: null,
+  errors: [{ message: `throttled: query cost 51 exceeds available ${currentlyAvailable} (max 1000, restore 50/s)`, extensions: { code: 'THROTTLED', cost: 51, currentlyAvailable, maximumAvailable: 1000, restoreRate: 50 } }],
+})
+async function goTimed(argv: string[], handlers: Record<string, any>) {
+  const backend = fakeBackend(handlers)
+  const sleeps: number[] = []
+  const out = await run(argv, { env: { DARPAN_CONFIG_DIR: signedIn() }, fetchImpl: backend.fetchImpl, openUrl: () => {}, sleep: async (ms: number) => { sleeps.push(ms) } })
+  return { ...out, ...backend, sleeps }
+}
+
+test('findings --all waits for the GraphQL budget before a page it cannot afford', async () => {
+  const pages = [
+    costed(gqlReply([{ cursor: 'a', node: { id: 'F-1' } }], true, 'a'), 900),
+    costed(gqlReply([{ cursor: 'b', node: { id: 'F-2' } }], true, 'b'), 20),
+    costed(gqlReply([{ cursor: 'c', node: { id: 'F-3' } }]), 0),
+  ]
+  const r = await goTimed(['findings', 'list', '--all'], { graphql: () => pages.shift() })
+  assert.equal(r.exitCode, 0, r.stderr)
+  assert.deepEqual(JSON.parse(r.stdout).edges.map((e: any) => e.node.id), ['F-1', 'F-2', 'F-3'])
+  // 900 left covers a 51-point page: no wait. 20 left: (51 - 20) / 50 per second rounds up to 1 s, plus 1 s margin.
+  // The last page announces no next one, so its empty bucket costs no wait.
+  assert.deepEqual(r.sleeps, [2000])
+})
+
+test('findings --all retries a throttled page after the bucket refills, then goes on', async () => {
+  const pages = [
+    costed(gqlReply([{ cursor: 'a', node: { id: 'F-1' } }], true, 'a'), 900),
+    throttledReply(35),
+    costed(gqlReply([{ cursor: 'b', node: { id: 'F-2' } }]), 500),
+  ]
+  const r = await goTimed(['findings', 'list', '--all'], { graphql: () => pages.shift() })
+  assert.equal(r.exitCode, 0, r.stderr)
+  assert.deepEqual(JSON.parse(r.stdout).edges.map((e: any) => e.node.id), ['F-1', 'F-2'])
+  assert.equal(r.requests[1]!.body.variables.after, 'a')
+  assert.equal(r.requests[2]!.body.variables.after, 'a', 'the throttled page is asked for again, not skipped')
+  assert.deepEqual(r.sleeps, [2000])
+})
+
+test('findings --all gives up exit 4 when the bucket never refills', async () => {
+  const r = await goTimed(['findings', 'list', '--all'], { graphql: () => throttledReply(0) })
+  assert.equal(r.exitCode, EXIT.throttled)
+  assert.match(r.stderr, /throttled/)
+  assert.equal(r.requests.length, 6, 'the first ask and five retries')
+})
+
+test('one throttled findings page exits 4 (throttled), not 5', async () => {
+  const r = await go(['findings', 'list'], { graphql: () => throttledReply(35) })
+  assert.equal(r.exitCode, EXIT.throttled)
+  assert.equal(r.requests.length, 1, 'one page is never retried: the person decides')
 })
 
 test('month export = findings --all --period --state open', async () => {

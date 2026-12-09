@@ -140,3 +140,63 @@ test('final review minor: --offset 0 is accepted, a leading zero is not', async 
   const bad = await go(['query', 'run', '--connection', 'NS1', '--suiteql', 'SELECT 1', '--offset', '01'], handlers)
   assert.equal(bad.exitCode, EXIT.usage)
 })
+
+// DRP-165 / DRP-180: each system numbers its connections on its own, so HotWax OMS and Shopify can both be 100003.
+const SAVED_RUNS = 'facade.ReconciliationFacadeServices.list#SavedRuns'
+const SH_SCHEMA = 'facade.ShopifyFacadeServices.get#ShopifyGraphqlSchema'
+const sharedId: Record<string, any> = {
+  ...connections,
+  [OMS_LIST]: () => ({ ok: true, omsRestSourceConfigs: [{ omsRestSourceConfigId: '100003', description: 'Rails Prod' }] }),
+  [SH_LIST]: () => ({ ok: true, shopifyAuthConfigs: [{ shopifyAuthConfigId: '100003', description: 'Canada Prod' }] }),
+  [OMS_QUERY]: () => ({ ok: true, data: {} }),
+  [SH_QUERY]: () => ({ ok: true, data: { order: { name: '#1' } } }),
+  [SH_SCHEMA]: () => ({ ok: true, schema: { types: ['Order'] } }),
+  [SAVED_RUNS]: () => ({
+    ok: true,
+    pagination: { pageCount: 1 },
+    savedRuns: [
+      { savedRunId: 'OMS_RUN', systemOptions: [{ sourceConfigId: '100003', sourceConfigType: 'SCFG_HOTWAX_OMS' }] },
+      { savedRunId: 'SH_RUN', systemOptions: [{ sourceConfigId: '100003', sourceConfigType: 'SCFG_SHOPIFY_AUTH' }] },
+    ],
+  }),
+}
+
+test('a bare id two systems share is refused with each system:id listed, before any query', async () => {
+  for (const argv of [['query', 'run', '--connection', '100003', '--graphql', '{ a }'], ['describe', '100003']]) {
+    const r = await go(argv, sharedId)
+    assert.equal(r.exitCode, EXIT.usage, argv.join(' '))
+    assert.match(r.stderr, /hotwax:100003/)
+    assert.match(r.stderr, /shopify:100003/)
+    assert.equal(called(r, OMS_QUERY).length + called(r, SH_QUERY).length + called(r, SH_SCHEMA).length, 0)
+  }
+})
+
+test('system:id reaches the named system when ids are shared', async () => {
+  const sh = await go(['query', 'run', '--connection', 'shopify:100003', '--graphql', '{ order(id: "gid://shopify/Order/1") { name } }'], sharedId)
+  assert.equal(sh.exitCode, 0, sh.stderr)
+  assert.equal(called(sh, OMS_QUERY).length, 0)
+  assert.equal(called(sh, SH_QUERY)[0]!.params.shopifyAuthConfigId, '100003')
+
+  const oms = await go(['query', 'run', '--connection', 'HotWax-OMS:100003', '--graphql', '{ a }'], sharedId)
+  assert.equal(oms.exitCode, 0, oms.stderr)
+  assert.equal(called(oms, OMS_QUERY)[0]!.params.omsRestSourceConfigId, '100003')
+})
+
+test('describe system:id reads that system and only the saved runs that read it', async () => {
+  const r = await go(['describe', 'SHOPIFY:100003'], sharedId)
+  assert.equal(r.exitCode, 0, r.stderr)
+  const out = JSON.parse(r.stdout)
+  assert.equal(out.system, 'Shopify')
+  assert.equal(out.connectionId, '100003')
+  assert.deepEqual(out.savedRuns.map((s: any) => s.savedRunId), ['SH_RUN'])
+  assert.match(out.howToQuery, /--connection shopify:100003 /)
+  assert.equal(called(r, SH_SCHEMA)[0]!.params.shopifyAuthConfigId, '100003')
+})
+
+test('system:id is refused for an unknown system or a system that lacks the id', async () => {
+  const a = await go(['describe', 'magento:100003'], sharedId)
+  assert.equal(a.exitCode, EXIT.usage)
+  assert.match(a.stderr, /netsuite.*hotwax.*shopify/i)
+  const b = await go(['describe', 'netsuite:100003'], sharedId)
+  assert.equal(b.exitCode, EXIT.usage)
+})

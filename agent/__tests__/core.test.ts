@@ -43,7 +43,7 @@ test('<command> --help shows that command\'s usage and flags; bare --help the co
   assert.equal(q.exitCode, EXIT.ok)
   assert.match(q.stdout, /^darpan query run --connection <id>/)
   for (const flag of ['--connection <text>', '--suiteql <text>', '--graphql <text>', '--variables <json>', '--limit <n>', '--offset <n>', '--tenant <id>']) assert.ok(q.stdout.includes(flag), flag)
-  assert.match(q.stdout, /--connection <text> +A connectionId from `darpan systems` \(required\)/)
+  assert.match(q.stdout, /--connection <text> +A connectionId from `darpan systems`, or system:id \(netsuite:, hotwax:, shopify:\) when two systems share it \(required\)/)
   assert.doesNotMatch(q.stdout, /Commands:/)
   const shown = await run(['findings', 'show', '--help'], { env: { DARPAN_CONFIG_DIR: dir } })
   assert.match(shown.stdout, /<id> +Finding id/, 'a positional input is listed as a word, not a flag')
@@ -361,7 +361,7 @@ test('known Darpan instances open their own app host', async () => {
   const pairs: [string, string][] = [
     ['https://api.drpn.ai', 'https://app.drpn.ai'],
     ['https://api-next.drpn.ai', 'https://app.drpn.ai'],
-    ['https://api-uat.drpn.ai', 'https://app-uat.drpn.ai'],
+    ['https://uat-aws.drpn.ai', 'https://app-uat.drpn.ai'],
     ['https://sm-darpan-maarg.hotwax.io', 'https://sm-darpan.hotwax.io'],
   ]
   for (const [instance, app] of pairs) {
@@ -369,6 +369,8 @@ test('known Darpan instances open their own app host', async () => {
     assert.deepEqual(r.opened, [`${app}/cli-login`], instance)
   }
   assert.deepEqual((await loginOn('http://localhost:8080', { verificationUrl: 'http://localhost:8080/cli-login' })).opened.length, 1)
+  // api-uat.drpn.ai is not a Darpan host (DAR-OPS-032): it must not vouch for the UAT app's sign-in page.
+  assert.deepEqual((await loginOn('https://api-uat.drpn.ai', { verificationUrl: 'https://app-uat.drpn.ai/cli-login' })).opened, [])
 })
 
 test('--app-url is saved on the instance and reused on the next login', async () => {

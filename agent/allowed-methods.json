@@ -25,6 +25,32 @@
     "inputs": []
   },
   {
+    "method": "facade.UserPreferenceFacadeServices.get#MyPreference",
+    "description": "The signed-in user's value for one darpan.seen.* key, or null when it was never stored.",
+    "writes": false,
+    "inputs": [
+      {
+        "name": "preferenceKey",
+        "required": true
+      }
+    ]
+  },
+  {
+    "method": "facade.UserPreferenceFacadeServices.store#MyPreference",
+    "description": "Stores the signed-in user's value for one darpan.seen.* key, replacing any earlier value.",
+    "writes": true,
+    "inputs": [
+      {
+        "name": "preferenceKey",
+        "required": true
+      },
+      {
+        "name": "preferenceValue",
+        "required": true
+      }
+    ]
+  },
+  {
     "method": "facade.AuditFacadeServices.get#AuditCheckExtracts",
     "description": "What each system's read wrote for one check's morning: a row per side of the automation run, with the system, how many records it read and the file's data-manager path. Empty when the check did not run that morning, or ran before the run was kept.",
     "writes": false,
@@ -103,6 +129,10 @@
       },
       {
         "name": "priority",
+        "required": false
+      },
+      {
+        "name": "date",
         "required": false
       }
     ]
@@ -644,6 +674,14 @@
       {
         "name": "includeFacets",
         "required": false
+      },
+      {
+        "name": "state",
+        "required": false
+      },
+      {
+        "name": "expected",
+        "required": false
       }
     ]
   },
@@ -998,7 +1036,7 @@
   },
   {
     "method": "facade.RunConclusionFacadeServices.save#RunConclusions",
-    "description": "Replaces a run's conclusion tree: [{key, parent, conclusion, bucket, question, outcome, engine, suggestedFilterJson, conditions: [{subject, presence, keyScope, quantifier, field, operator, values, checkLabel}]}]. All or nothing; an empty list clears it, absent keeps it (DAR-BE-198: lookups can be set alone). A node that does not name outcome (HIDE, EXPECTED), engine (BRAIN) or suggestedFilterJson keeps its rule's: same key, same conclusion.",
+    "description": "Replaces a run's conclusion tree: [{key, parent, conclusion, bucket, question, outcome, engine, suggestedFilterJson, owner, fixedWhen, fixWhere, fixOwner, headline, conditions: [{subject, presence, keyScope, quantifier, field, operator, values, checkLabel}]}]. All or nothing; an empty list clears it, absent keeps it (DAR-BE-198: lookups can be set alone). A node that does not name outcome (HIDE, EXPECTED), engine (BRAIN), suggestedFilterJson or owner keeps its rule's: same key, same conclusion. owner (DAR-BE-444): on an EXPECTED \"not mine\" node, the checkCode of this tenant's check that reports its rows. fixedWhen, fixWhere (OMS, NETSUITE, SHOPIFY), fixOwner, headline (DAR-BE-448): what a finding this cause explains shows in place of the check's (Fixed when, where and owner while the node's fix shows; the headline when the finding is seen); a node that does not name one keeps its rule's, a blank clears it.",
     "writes": true,
     "inputs": [
       {
@@ -1016,6 +1054,21 @@
       {
         "name": "lookups",
         "required": false
+      }
+    ]
+  },
+  {
+    "method": "facade.RunConclusionFacadeServices.set#ConclusionKind",
+    "description": "DAR-OPS-034. Marks a conclusion code of the active tenant's catalog (shared or its own) as CAUSE, GENERIC (a catch-all such as \"Not in NetSuite\") or HANDOFF (it names another rule's finding). A run never borrows the cause of a GENERIC or HANDOFF code. CAUSE, the default, removes the mark. Needs tenant write access.",
+    "writes": true,
+    "inputs": [
+      {
+        "name": "enumId",
+        "required": true
+      },
+      {
+        "name": "causeKind",
+        "required": true
       }
     ]
   },
@@ -1076,6 +1129,12 @@
         "required": true
       }
     ]
+  },
+  {
+    "method": "facade.SettingsFacadeServices.list#TenantMembers",
+    "description": "DAR-UI-181. The active tenant's current members whom an email can go to, as the query schedule popup offers them: one per address (lowercased), with the account's full name or null. Enabled accounts with a valid address only; Darpan admins are not members, so not listed. Other people's addresses, so it needs tenant-admin access, as save#TenantQuerySchedule does.",
+    "writes": false,
+    "inputs": []
   },
   {
     "method": "facade.SettingsFacadeServices.test#SourceConnection",
@@ -1357,7 +1416,7 @@
   },
   {
     "method": "facade.TenantScriptFacadeServices.save#TenantQuerySchedule",
-    "description": "Create or update a schedule of one of the active tenant's queries: when (daily at HH:mm, or a cron), in the tenant's zone, and where its answer goes (email addresses, a chat space). Whoever saves it owns it. Needs tenant-admin access.",
+    "description": "Create or update a schedule of one of the active tenant's queries: when (one of: daily at HH:mm, a cron, after one of the tenant's audits: afterAuditId, once each time the audit's run is done, or after one of the tenant's automations: afterAutomationId, once each time its run ends complete), in the tenant's zone, and where its answer goes (email addresses, a chat space, a webhook). An update that sends none of dailyAt, cronExpression, afterAuditId and afterAutomationId keeps the stored one; one that sends one replaces it. Whoever saves it owns it. Needs tenant-admin access.",
     "writes": true,
     "inputs": [
       {
@@ -1377,6 +1436,14 @@
         "required": false
       },
       {
+        "name": "afterAuditId",
+        "required": false
+      },
+      {
+        "name": "afterAutomationId",
+        "required": false
+      },
+      {
         "name": "isActive",
         "required": false
       },
@@ -1390,6 +1457,10 @@
       },
       {
         "name": "chatSpaceId",
+        "required": false
+      },
+      {
+        "name": "webhook",
         "required": false
       }
     ]
@@ -1588,7 +1659,7 @@
   },
   {
     "method": "facade.AuditFacadeServices.save#AuditSettings",
-    "description": "Changes an audit's name, statements (text, on/off, priority), reasons' priorities and its daily schedule, which is the audit's own and is written to the automation of every check it runs (DAR-BE-199). A check whose run has no automation gets one, on that schedule, when the schedule is saved. Answers the settings as saved.",
+    "description": "Changes an audit's name, statements (text, on/off, priority, hints), reasons' priorities and its daily schedule, which is the audit's own and is written to the automation of every check it runs (DAR-BE-199). A check whose run has no automation gets one, on that schedule, when the schedule is saved. Answers the settings as saved.",
     "writes": true,
     "inputs": [
       {
@@ -2592,6 +2663,59 @@
     ]
   },
   {
+    "method": "facade.ReconciliationFacadeServices.acknowledge#RunRecord",
+    "description": "Acknowledges one record of a saved run for the active tenant, replacing an earlier acknowledgement of it: the note and one remind day (today in the tenant's zone plus the audit.acknowledge.remindDays setting; none when remind is off). A saved run the tenant has no run of reads as not found.",
+    "writes": true,
+    "inputs": [
+      {
+        "name": "savedRunId",
+        "required": true
+      },
+      {
+        "name": "recordKey",
+        "required": true
+      },
+      {
+        "name": "note",
+        "required": false
+      },
+      {
+        "name": "remind",
+        "required": false
+      }
+    ]
+  },
+  {
+    "method": "facade.ReconciliationFacadeServices.delete#RunRecordAcknowledgement",
+    "description": "Un-acknowledges one record of a saved run for the active tenant: it reads Open again. Nothing to remove is not an error; a saved run the tenant has no run of reads as not found.",
+    "writes": true,
+    "inputs": [
+      {
+        "name": "savedRunId",
+        "required": true
+      },
+      {
+        "name": "recordKey",
+        "required": true
+      }
+    ]
+  },
+  {
+    "method": "facade.ReconciliationFacadeServices.set#AutomationRunEmail",
+    "description": "DAR-BE-451 (Aditi 2026-12-03). Who each finished run of an automation is emailed to, beside its chat card: the addresses in `to`, lowercased, each once; an empty list sends none. Only a tenant admin may change it (as an audit's run email); edit access alone cannot. An address that is not one refuses the whole change. Another tenant's automation reads as not found. An automation an audit's checks run through is refused: its audit sends the run email. Every change is kept in EntityAuditLog.",
+    "writes": true,
+    "inputs": [
+      {
+        "name": "automationId",
+        "required": true
+      },
+      {
+        "name": "to",
+        "required": false
+      }
+    ]
+  },
+  {
     "method": "facade.ReconciliationFacadeServices.save#DashboardPinnedMappings",
     "description": "Persist dashboard pinned reconciliation mappings for the authenticated user.",
     "writes": true,
@@ -3260,7 +3384,7 @@
   },
   {
     "method": "facade.AgentChangeFacadeServices.get#AuditChangeProposal",
-    "description": "DAR-CLI-008: one of the active tenant's audit change proposals as a person reviews it (editors and admins, who are the only roles that reach proposals in the app): before and after, the backtest against the last run, unconfirmed values, and the planHash apply#AuditChange needs.",
+    "description": "DAR-CLI-008: one of the active tenant's audit change proposals as a person reviews it (editors and admins, who are the only roles that reach proposals in the app): before and after, the backtest against the last run, unconfirmed values, and the planHash apply#AuditChange needs. DAR-OPS-034 (final review item 11): openRevertProposalId names the open revert of this proposal, if any (revert#AuditChange keeps one at a time), so a retry finds it exactly.",
     "writes": false,
     "inputs": [
       {

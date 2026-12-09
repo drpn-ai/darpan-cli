@@ -1,7 +1,7 @@
 // Audit findings over GraphQL, ported from bin/darpan (DAR-CLI-001/002): findings list, month export and the --all
 // cursor walk. report and findings show read the JSON documents over JSON-RPC instead (DAR-CLI-004, commands.ts). Every value written into a document is held to its shape first; search terms travel as
 // the $q variable so a `>=` never sits in the document (Moqui's HTML sanitizer refuses `<` and `>` there).
-import { CliError, EXIT, type Session } from './rpc.ts'
+import { CliError, EXIT, throttleWaitSeconds, type Session } from './rpc.ts'
 
 /** A period: a year, a quarter, a month or a day (findings list and report alike). */
 export const PERIOD_RE = /^[0-9]{4}(-[0-9]{2}(-[0-9]{2})?|-Q[1-4])?$/
@@ -102,11 +102,20 @@ export function pageDocument(args: string): string {
 
 interface FindingsResponse {
   data?: { findings?: { edges?: unknown[]; pageInfo?: { hasNextPage?: boolean; endCursor?: string | null } } } | null
+  /** moqui-gql's Shopify-shaped cost envelope; throttleStatus is the caller's live bucket after this page. */
+  extensions?: { cost?: { requestedQueryCost?: number; throttleStatus?: { currentlyAvailable?: number; restoreRate?: number } } }
 }
 
+/** How often --all asks again for a page the cost bucket refused before it gives up exit 4 (DAR-CLI-010). */
+export const THROTTLE_RETRIES = 5
+
+const realSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
 /** One page prints as the sh did: the whole {data, errors} response untouched. --all prints {query, sortKey, reverse, edges}.
- *  Cursors (the person's --after and the server's endCursor) travel as the $after variable, never in the document. */
-export async function listFindings(session: Session, query: FindingsQuery): Promise<unknown> {
+ *  Cursors (the person's --after and the server's endCursor) travel as the $after variable, never in the document.
+ *  DAR-CLI-010: --all walks inside the GraphQL cost budget: before the next page it waits until the bucket the last page
+ *  reported can pay that page's cost again, and a page the bucket still refuses is asked for again after the wait. */
+export async function listFindings(session: Session, query: FindingsQuery, sleep: (ms: number) => Promise<void> = realSleep): Promise<unknown> {
   const fetchPage = (after: string) =>
     session.gql<FindingsResponse>(
       pageDocument(after ? `${query.baseArgs}, after: $after` : query.baseArgs),
@@ -115,10 +124,23 @@ export async function listFindings(session: Session, query: FindingsQuery): Prom
     )
 
   if (!query.all) return fetchPage(query.after)
+
+  const fetchWithinBudget = async (after: string): Promise<FindingsResponse> => {
+    for (let retries = 0; ; retries += 1) {
+      try {
+        return await fetchPage(after)
+      } catch (error) {
+        if (!(error instanceof CliError) || error.exitCode !== EXIT.throttled || retries >= THROTTLE_RETRIES) throw error
+        await sleep(1000 * (Number(error.details?.retryAfterSeconds) || 1))
+      }
+    }
+  }
+
   const edges: unknown[] = []
   let after = query.after
   for (let pages = 1; ; pages += 1) {
-    const findings = (await fetchPage(after)).data?.findings
+    const response = await fetchWithinBudget(after)
+    const findings = response.data?.findings
     if (!findings) throw new CliError('findings: the answer had no findings', EXIT.failed, 'retry, or narrow the query')
     edges.push(...(findings.edges ?? []))
     if (!findings.pageInfo?.hasNextPage) break
@@ -127,6 +149,13 @@ export async function listFindings(session: Session, query: FindingsQuery): Prom
     if (!/^[A-Za-z0-9_-]+$/.test(next)) throw new CliError('findings: the server returned a malformed cursor; stopping', EXIT.failed, 'narrow the query and retry')
     if (next === after) throw new CliError(`findings: the cursor did not move (${next}); stopping`, EXIT.failed, 'narrow the query and retry')
     if (pages >= LIST_MAX_PAGES) throw new CliError(`findings: stopped after ${LIST_MAX_PAGES} pages; narrow the query`, EXIT.failed, 'add --state, --period or --statement')
+    // The next page costs about what this one did. A server without the cost envelope is not paced.
+    const cost = response.extensions?.cost
+    const bucket = cost?.throttleStatus
+    if (typeof cost?.requestedQueryCost === 'number' && typeof bucket?.currentlyAvailable === 'number' && typeof bucket.restoreRate === 'number') {
+      const wait = throttleWaitSeconds(cost.requestedQueryCost, bucket.currentlyAvailable, bucket.restoreRate)
+      if (wait > 0) await sleep(wait * 1000)
+    }
     after = next
   }
   return { query: query.terms, sortKey: query.sortKey, reverse: query.reverse, edges }

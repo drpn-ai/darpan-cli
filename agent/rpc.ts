@@ -31,6 +31,15 @@ export class CliError extends Error {
   }
 }
 
+/** Seconds until a GraphQL cost bucket holding `available` points, refilling `restoreRate` a second, affords `cost`
+ *  (DAR-CLI-010), plus one second of margin; 0 when it already does. Unreadable numbers wait 10 s; never more than 60. */
+export function throttleWaitSeconds(cost: unknown, available: unknown, restoreRate: unknown): number {
+  const [c, a, r] = [Number(cost), Number(available), Number(restoreRate)]
+  if (!Number.isFinite(c) || !Number.isFinite(a) || !Number.isFinite(r) || r <= 0) return 10
+  if (a >= c) return 0
+  return Math.min(60, Math.ceil((c - a) / r) + 1)
+}
+
 export const LOGIN_HINT = 'run `darpan login`'
 const REQUEST_TIMEOUT_MS = 120_000
 /** Final review Important 1: a run starter holds the request while it works (run#SavedRunDiff is synchronous), and the
@@ -172,6 +181,12 @@ export function createSession(instance: Instance, fetchImpl: FetchLike = fetch a
           : !res.ok
             ? `HTTP ${res.status}`
             : null
+    // DAR-CLI-010: moqui-gql's cost bucket refused the query (GovernorInstrumentation THROTTLED): a wait, not a failure.
+    const refused = Array.isArray(errors) ? errors[0]?.extensions : undefined
+    if (message !== null && refused?.code === 'THROTTLED') {
+      const wait = throttleWaitSeconds(refused.cost, refused.currentlyAvailable, refused.restoreRate)
+      throw new CliError(`graphql: ${message}`, EXIT.throttled, `retry in ${wait} seconds`, false, { code: 'THROTTLED', retryAfterSeconds: wait })
+    }
     if (message !== null) throw failure('graphql', message, res.status, true)
     return (opts.raw ? res.json : res.json.data) as T
   }
