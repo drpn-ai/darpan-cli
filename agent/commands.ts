@@ -185,7 +185,7 @@ const login: Command = {
         { anonymous: true },
       )
       if (polled.status === 'PENDING') continue
-      if (polled.status === 'DENIED') throw new CliError(`The sign-in was denied in the browser.${ask}`, EXIT.unauthenticated, LOGIN_HINT)
+      if (polled.status === 'DENIED') throw new CliError(`The sign-in was cancelled in the browser.${ask}`, EXIT.unauthenticated, LOGIN_HINT)
       if (polled.status !== 'APPROVED' || !polled.authToken) throw new CliError(`The sign-in code expired or was already used.${ask}`, EXIT.unauthenticated, LOGIN_HINT)
       const expires = polled.authTokenExpiresInSeconds ? new Date(Date.now() + polled.authTokenExpiresInSeconds * 1000).toISOString() : undefined
       const previous = ctx.config.instances[name]
@@ -747,27 +747,34 @@ const result: Command = {
 const audits: Command = {
   name: 'audits',
   summary: 'audits                                  the audits that run for this tenant',
-  description: 'Lists the tenant\'s audits (for example month-close) with the id to pass to `report --audit` and `findings list --audit`.',
+  description: 'Lists the tenant\'s audits with the id to pass to `report --audit` and `findings list --audit`.',
   input: NONE,
   tenant: 'required',
   async run(ctx) {
-    const listed = await ctx.session.call<Row>('facade.AuditFacadeServices.get#Audits', {})
-    return { audits: asRows(listed.audits).map((a) => (a.audit ?? a) as Row) }
+    return { audits: await tenantAudits(ctx) }
   },
+}
+
+async function tenantAudits(ctx: Ctx): Promise<Row[]> {
+  const listed = await ctx.session.call<Row>('facade.AuditFacadeServices.get#Audits', {})
+  return asRows(listed.audits).map((a) => (a.audit ?? a) as Row)
 }
 
 // The audit page's own documents (darpan.audit.report/v1, darpan.audit.finding/v1) over JSON-RPC, DAR-CLI-004: the
 // JSON is primary and carries every record field the page shows; the GraphQL types are a reshaped subset.
 const AUDIT = 'facade.AuditFacadeServices'
-const AUDIT_PROP = { type: 'string', description: 'Audit code from `darpan audits`, such as month-close', default: 'month-close' } as const
+const AUDIT_PROP = { type: 'string', description: 'Audit code from `darpan audits`; the tenant\'s only audit when left out' } as const
 const DAY_RE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/
 const CODE_RE = /^[A-Za-z0-9_-]+$/
 
-/** The audit code (month-close by default) and, when given, the other values held to their shape. */
-function auditParams(args: Record<string, unknown>, keys: { date?: boolean; period?: boolean; statement?: boolean; check?: boolean } = {}): Row {
-  const audit = text(args.audit) ?? 'month-close'
-  if (!/^[a-z0-9-]+$/.test(audit)) throw usageError('--audit is an audit code such as month-close', 'run `darpan audits`')
-  const params: Row = { audit }
+/**
+ * The audit code and, when given, the other values held to their shape, all checked before any request. With no --audit,
+ * the tenant's only audit, whatever its code (NEW_ERA_CAPS' is hotwax-to-shopify-audit); none or several is a usage error.
+ */
+async function auditParams(ctx: Ctx, args: Record<string, unknown>, keys: { date?: boolean; period?: boolean; statement?: boolean; check?: boolean } = {}): Promise<Row> {
+  const given = text(args.audit)
+  if (given !== undefined && !/^[a-z0-9-]+$/.test(given)) throw usageError('--audit is an audit code from `darpan audits`', 'run `darpan audits`')
+  const params: Row = {}
   const date = keys.date ? text(args.date) : undefined
   if (date !== undefined && !DAY_RE.test(date)) throw usageError('--date is YYYY-MM-DD', 'example: --date 2026-10-08')
   const period = keys.period ? text(args.period) : undefined
@@ -777,7 +784,14 @@ function auditParams(args: Record<string, unknown>, keys: { date?: boolean; peri
   const check = keys.check ? text(args.check) : undefined
   if (check !== undefined && !CODE_RE.test(check)) throw usageError('--check is a check code, such as invoices-without-etail-id', 'run `darpan audit settings`')
   for (const [key, value] of Object.entries({ date, period, statement, check })) if (value !== undefined) params[key] = value
-  return params
+  return { audit: given ?? (await onlyAudit(ctx)), ...params }
+}
+
+async function onlyAudit(ctx: Ctx): Promise<string> {
+  const codes = (await tenantAudits(ctx)).map((a) => text(a.id)).filter((id): id is string => !!id)
+  if (codes.length === 1) return codes[0]!
+  if (!codes.length) throw usageError('This tenant has no audit.', 'run `darpan audits`')
+  throw usageError(`This tenant has several audits (${codes.join(', ')}); pick one with --audit.`, 'run `darpan audits`')
 }
 
 function findingId(value: unknown, command: string): string {
@@ -791,7 +805,7 @@ const report: Command = {
   name: 'report',
   summary: 'report [--audit <code>] [--date D] [--period P]   an audit report',
   description:
-    'The audit report for one morning, as the audit page shows it (darpan.audit.report/v1): whether every source was read and every check ran, how many findings are open, new and fixed by category and statement, and up to 50 findings per statement with their records. Defaults to the month-close audit today. --period picks a period still being extended, e.g. 2026-10.',
+    'The audit report for one morning, as the audit page shows it (darpan.audit.report/v1): whether every source was read and every check ran, how many findings are open, new and fixed by category and statement, and up to 50 findings per statement with their records. Defaults to the tenant\'s only audit, today. --period picks a period still being extended, e.g. 2026-10.',
   input: {
     type: 'object',
     properties: {
@@ -802,14 +816,14 @@ const report: Command = {
   },
   tenant: 'required',
   async run(ctx, args) {
-    const listed = await ctx.session.call<Row>(`${AUDIT}.get#AuditReport`, auditParams(args, { date: true, period: true }))
+    const listed = await ctx.session.call<Row>(`${AUDIT}.get#AuditReport`, await auditParams(ctx, args, { date: true, period: true }))
     if (!listed.report) throw new CliError('No report for that audit and morning.', EXIT.failed, 'run `darpan audits`, or try another --date')
     return listed.report
   },
 }
 
 const FINDINGS_PROPS: JsonSchemaObject['properties'] = {
-  audit: { type: 'string', description: 'Audit code, such as month-close' },
+  audit: { type: 'string', description: 'Audit code from `darpan audits`' },
   statement: { type: 'string', description: 'Rule id or list, e.g. R2,R8' },
   category: { type: 'string', description: 'Category id such as returns or refundsAndCredits (comma list)' },
   state: { type: 'string', description: 'open or fixed (comma list)' },
@@ -872,9 +886,9 @@ const findingsByOrder: Command = {
   },
   tenant: 'required',
   async run(ctx, args) {
-    const params = auditParams(args, { statement: true, period: true })
     const state = text(args.state) ?? 'open'
     if (!BY_ORDER_STATES.includes(state)) throw usageError('--state is open, acknowledged or all', 'example: --state acknowledged')
+    const params = await auditParams(ctx, args, { statement: true, period: true })
     // The service reads a blank state as every row.
     if (state !== 'all') params.state = state
     const listed = await ctx.session.call<Row>(`${AUDIT}.get#AuditFindingsByOrder`, params)
@@ -918,11 +932,11 @@ const auditProgress: Command = {
   name: 'audit progress',
   summary: 'audit progress [--audit <code>]         what the audit\'s checks are doing now',
   description:
-    'The audit page\'s Run health while a play or the morning run is going: each automation with a run in progress or queued, the checks it feeds, its stage and progress, and whether it looks healthy, slow or stuck against its own last good run. Cheap enough to poll.',
+    'The audit page\'s Run health while a play or the morning run is going: each routine with a run in progress or queued, the checks it feeds, its stage and progress, and whether it looks healthy, slow or stuck against its own last good run. Cheap enough to poll.',
   input: { type: 'object', properties: { audit: AUDIT_PROP } },
   tenant: 'required',
   async run(ctx, args) {
-    const got = await ctx.session.call<Row>(`${AUDIT}.get#AuditProgress`, auditParams(args))
+    const got = await ctx.session.call<Row>(`${AUDIT}.get#AuditProgress`, await auditParams(ctx, args))
     return got.progress ?? {}
   },
 }
@@ -935,7 +949,7 @@ const auditSettings: Command = {
   input: { type: 'object', properties: { audit: AUDIT_PROP } },
   tenant: 'required',
   async run(ctx, args) {
-    const got = await ctx.session.call<Row>(`${AUDIT}.get#AuditSettings`, auditParams(args))
+    const got = await ctx.session.call<Row>(`${AUDIT}.get#AuditSettings`, await auditParams(ctx, args))
     return got.settings ?? {}
   },
 }
@@ -959,7 +973,7 @@ const auditExtracts: Command = {
   tenant: 'required',
   async run(ctx, args) {
     if (!text(args.check) || !text(args.period)) throw usageError('audit extracts needs --check and --period', 'run `darpan audit settings` for check codes; `darpan report` names the period')
-    const params = auditParams(args, { check: true, period: true, date: true })
+    const params = await auditParams(ctx, args, { check: true, period: true, date: true })
     const got = await ctx.session.call<Row>(`${AUDIT}.get#AuditCheckExtracts`, params)
     const extracts = asRows(got.extracts)
     const system = text(args.system)
@@ -984,7 +998,7 @@ const monthExport: Command = {
     type: 'object',
     properties: {
       month: { type: 'string', description: 'YYYY-MM' },
-      audit: { type: 'string', description: 'Audit code, such as month-close' },
+      audit: { type: 'string', description: 'Audit code from `darpan audits`' },
       state: { type: 'string', description: 'open or fixed (comma list)', default: 'open' },
     },
     required: ['month'],
@@ -1246,13 +1260,13 @@ const filtersOf = (value: unknown) => asRows(value).map((f) => pick(f, FILTER_KE
 
 const automationSync: Command = {
   name: 'automation sync',
-  summary: 'automation sync <automationId> [--yes]  copy a run\'s sources and filters onto its automation',
+  summary: 'automation sync <automationId> [--yes]  copy a run\'s sources and filters onto its routine',
   description:
-    'An automation keeps its own copy of its run\'s sources and exclusion filters, so a run edit (or a config transfer) does not reach the scheduled or audit run until the automation is synced. Without --yes it answers whether the automation is in sync, which parts would change, and both sides\' filters (the automation\'s and the run\'s), so a filter the run has lost is seen before it is overwritten; with --yes it syncs. Name, schedule, window and chat space are kept. Needs editor or admin.',
+    'A routine keeps its own copy of its run\'s sources and exclusion filters, so a run edit (or a config transfer) does not reach the scheduled or audit run until the routine is synced. Without --yes it answers whether the routine is in sync, which parts would change, and both sides\' filters (the routine\'s and the run\'s), so a filter the run has lost is seen before it is overwritten; with --yes it syncs. Name, schedule, window and chat space are kept. Needs editor or admin.',
   input: {
     type: 'object',
     properties: {
-      automationId: { type: 'string', description: 'The automation, e.g. 100513; `darpan call facade.ReconciliationFacadeServices.list#Automations` lists them' },
+      automationId: { type: 'string', description: 'The routine, e.g. 100513; `darpan call facade.ReconciliationFacadeServices.list#Automations` lists them' },
       yes: { type: 'boolean', description: 'Sync it; without this only the comparison is answered' },
     },
     required: ['automationId'],
@@ -1280,7 +1294,7 @@ const automationSync: Command = {
       changedFields: Array.isArray(status.changedFields) ? status.changedFields : [],
       filters,
     }
-    if (status.savedRunMissing === true) throw new CliError('This automation\'s saved run is no longer available, so it cannot be synced.', EXIT.failed, 'fix the automation in the app')
+    if (status.savedRunMissing === true) throw new CliError('This routine\'s saved run is no longer available, so it cannot be synced.', EXIT.failed, 'fix the routine in the app')
     if (summary.inSync) return { ...summary, synced: false, note: 'Already in sync with its run.' }
     if (args.yes !== true) return { ...summary, synced: false, preview: true, next: 'check each side\'s filters, then run it again with --yes' }
     const synced = await ctx.session.call<Row>(`${RECON}.sync#Automation`, { automationId })

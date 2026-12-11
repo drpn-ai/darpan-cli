@@ -204,7 +204,17 @@ test('darpan guide prints the guide; plain, no bold', async () => {
   assert.equal(out.exitCode, 0)
   assert.equal(out.stdout, GUIDE)
   assert.ok(!GUIDE.includes('**'))
-  for (const word of ['whoami', 'SELECT', 'mutations', '2,000', '60 seconds', '5 MB', 'editor', 'automations', 'NetSuite']) assert.ok(GUIDE.includes(word), word)
+  for (const word of ['whoami', 'SELECT', 'mutations', '2,000', '60 seconds', '5 MB', 'editor', 'routines', 'insights', 'NetSuite']) assert.ok(GUIDE.includes(word), word)
+})
+
+// DAR-UI-184. Help says routine and insight, as the app does; the command `automation sync` and the method names keep theirs.
+test('help names the routine and the insight, not the automation or the saved query', () => {
+  const sync = COMMANDS.find((c) => c.name === 'automation sync')
+  const help = [GUIDE, ...COMMANDS.map((c) => `${c.summary}\n${c.description ?? ''}`)].join('\n')
+    .replace(/automation sync/g, '').replace(/[#.]Automations?\b/g, '').replace(/automationId/g, '')
+  assert.match(sync?.summary ?? '', /onto its routine/)
+  assert.doesNotMatch(help, /\b[Aa]utomations?\b/)
+  assert.doesNotMatch(GUIDE, /saved\s+queries/)
 })
 
 test('a per-call tenant argument reaches the request header and is never saved; no saved tenant gets an MCP-specific next', async () => {

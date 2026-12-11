@@ -58,7 +58,7 @@ export function buildFindingsQuery(args: FindingsListArgs): FindingsQuery {
   const reverse = args.reverse === true || args.reverse === 'true'
   const all = args.all === true || args.all === 'true'
 
-  if (audit) mustMatch(audit, /^[a-z0-9-]+$/, '--audit is an audit code such as month-close')
+  if (audit) mustMatch(audit, /^[a-z0-9-]+$/, '--audit is an audit code from `darpan audits`')
   if (statement) mustMatch(statement, /^[A-Za-z0-9_-]+(,[A-Za-z0-9_-]+)*$/, '--statement is a statement id or a list, e.g. R2,R8')
   if (category) mustMatch(category, /^[A-Za-z]+(,[A-Za-z]+)*$/, '--category is a category id such as returns or refundsAndCredits')
   if (state) mustMatch(state, /^(open|fixed)(,(open|fixed))*$/, '--state is open or fixed, or a list')

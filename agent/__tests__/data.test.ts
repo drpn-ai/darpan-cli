@@ -313,20 +313,25 @@ const SETTINGS = 'facade.AuditFacadeServices.get#AuditSettings'
 const EXTRACTS = 'facade.AuditFacadeServices.get#AuditCheckExtracts'
 const OUTPUT = 'facade.ReconciliationFacadeServices.get#GeneratedOutput'
 
-test('report reads the page\'s JSON document, month-close by default, values held to their shape', async () => {
+// DAR-BE-475 follow-up (NEW_ERA_CAPS): with no --audit a command uses the tenant's only audit, whatever its code.
+const ONE_AUDIT = () => ({ ok: true, audits: [{ audit: { id: 'month-close', name: 'Month close', period: 'month' } }] })
+const sent = (r: { requests: any[] }, method: string) => r.requests.find((q) => q.method === method)!.params
+
+test('report reads the page\'s JSON document, the tenant\'s only audit by default, values held to their shape', async () => {
   const reply = () => ({ ok: true, messages: [], report: { schema: 'darpan.audit.report/v1', report: { period: '2026-Q4' } } })
-  const q = await go(['report', '--period', '2026-Q4'], { [REPORT]: reply })
+  const q = await go(['report', '--period', '2026-Q4'], { [AUDITS]: ONE_AUDIT, [REPORT]: reply })
   assert.equal(q.exitCode, 0, q.stderr)
-  assert.deepEqual(q.requests[0]!.params, { audit: 'month-close', period: '2026-Q4' })
+  assert.deepEqual(sent(q, REPORT), { audit: 'month-close', period: '2026-Q4' })
   assert.deepEqual(JSON.parse(q.stdout), { schema: 'darpan.audit.report/v1', report: { period: '2026-Q4' } }, 'the document, not the envelope')
   const d = await go(['report', '--date', '2026-10-08', '--audit', 'daily-ops'], { [REPORT]: reply })
+  assert.deepEqual(d.requests.map((r) => r.method), [REPORT], '--audit given: the audits are not listed')
   assert.deepEqual(d.requests[0]!.params, { audit: 'daily-ops', date: '2026-10-08' })
   for (const flags of [['--date', '10/08/2026'], ['--audit', 'Month Close'], ['--period', '2026-13x']]) {
     const bad = await go(['report', ...flags], { [REPORT]: reply })
     assert.equal(bad.exitCode, EXIT.usage, flags.join(' '))
     assert.equal(bad.requests.length, 0)
   }
-  const none = await go(['report'], { [REPORT]: () => ({ ok: true, report: null }) })
+  const none = await go(['report'], { [AUDITS]: ONE_AUDIT, [REPORT]: () => ({ ok: true, report: null }) })
   assert.equal(none.exitCode, EXIT.failed)
 })
 
@@ -348,14 +353,14 @@ test('findings show returns every record field the page shows, and refuses a mal
 })
 
 test('findings by-order passes statement and period; recheck submits and points at findings show', async () => {
-  const r = await go(['findings', 'by-order', '--statement', 'R2', '--period', '2026-10'], { [BY_ORDER]: () => ({ ok: true, findings: [{ id: 'F-1', order: 'GOR1' }] }) })
+  const r = await go(['findings', 'by-order', '--statement', 'R2', '--period', '2026-10'], { [AUDITS]: ONE_AUDIT, [BY_ORDER]: () => ({ ok: true, findings: [{ id: 'F-1', order: 'GOR1' }] }) })
   assert.equal(r.exitCode, 0, r.stderr)
-  assert.deepEqual(r.requests[0]!.params, { audit: 'month-close', period: '2026-10', statement: 'R2', state: 'open' }, 'open rows only by default: the report\'s open count')
+  assert.deepEqual(sent(r, BY_ORDER), { audit: 'month-close', period: '2026-10', statement: 'R2', state: 'open' }, 'open rows only by default: the report\'s open count')
   assert.deepEqual(JSON.parse(r.stdout).findings, [{ id: 'F-1', order: 'GOR1' }])
-  const acked = await go(['findings', 'by-order', '--state', 'acknowledged'], { [BY_ORDER]: () => ({ ok: true, findings: [] }) })
-  assert.deepEqual(acked.requests[0]!.params, { audit: 'month-close', state: 'acknowledged' })
-  const all = await go(['findings', 'by-order', '--state', 'all'], { [BY_ORDER]: () => ({ ok: true, findings: [] }) })
-  assert.deepEqual(all.requests[0]!.params, { audit: 'month-close' }, 'all: the service reads a blank state as every row')
+  const acked = await go(['findings', 'by-order', '--state', 'acknowledged'], { [AUDITS]: ONE_AUDIT, [BY_ORDER]: () => ({ ok: true, findings: [] }) })
+  assert.deepEqual(sent(acked, BY_ORDER), { audit: 'month-close', state: 'acknowledged' })
+  const all = await go(['findings', 'by-order', '--state', 'all'], { [AUDITS]: ONE_AUDIT, [BY_ORDER]: () => ({ ok: true, findings: [] }) })
+  assert.deepEqual(sent(all, BY_ORDER), { audit: 'month-close' }, 'all: the service reads a blank state as every row')
   assert.equal((await go(['findings', 'by-order', '--state', 'closed'], {})).exitCode, EXIT.usage)
   assert.equal((await go(['findings', 'by-order', '--statement', 'R2,R8'], {})).exitCode, EXIT.usage, 'one statement: the service takes one')
   const re = await go(['findings', 'recheck', 'F-7'], { [VERIFY]: () => ({ ok: true, submitted: true }) })
@@ -373,24 +378,53 @@ test('audit progress and settings unwrap their documents', async () => {
   assert.equal(p.exitCode, 0, p.stderr)
   assert.deepEqual(p.requests[0]!.params, { audit: 'daily-ops' })
   assert.deepEqual(JSON.parse(p.stdout), { running: [] })
-  const s = await go(['audit', 'settings'], { [SETTINGS]: () => ({ ok: true, settings: { name: 'Month close', statements: [] } }) })
+  const s = await go(['audit', 'settings'], { [AUDITS]: ONE_AUDIT, [SETTINGS]: () => ({ ok: true, settings: { name: 'Month close', statements: [] } }) })
   assert.deepEqual(JSON.parse(s.stdout), { name: 'Month close', statements: [] })
   assert.equal(matchCommand(['audits'])!.command.name, 'audits', '`audit` commands do not shadow `audits`')
+})
+
+test('with no --audit an audit command uses the tenant\'s only audit, whatever its code', async () => {
+  const nec = () => ({ ok: true, audits: [{ audit: { id: 'hotwax-to-shopify-audit', name: 'HotWax to Shopify Audit', period: 'month' } }] })
+  const s = await go(['audit', 'settings'], { [AUDITS]: nec, [SETTINGS]: () => ({ ok: true, settings: {} }) })
+  assert.equal(s.exitCode, 0, s.stderr)
+  assert.deepEqual(s.requests.map((r) => r.method), [AUDITS, SETTINGS])
+  assert.deepEqual(sent(s, SETTINGS), { audit: 'hotwax-to-shopify-audit' })
+})
+
+test('with no --audit and no audit or several, an audit command stops and names the codes', async () => {
+  const none = await go(['audit', 'settings'], { [AUDITS]: () => ({ ok: true, audits: [] }), [SETTINGS]: () => ({ ok: true, settings: {} }) })
+  assert.equal(none.exitCode, EXIT.usage)
+  assert.match(none.stderr, /no audit/)
+  assert.match(none.stderr, /darpan audits/)
+  assert.ok(!none.requests.some((q) => q.method === SETTINGS))
+  const two = () => ({ ok: true, audits: [{ audit: { id: 'month-close' } }, { audit: { id: 'daily-ops' } }] })
+  const several = await go(['report'], { [AUDITS]: two, [REPORT]: () => ({ ok: true, report: {} }) })
+  assert.equal(several.exitCode, EXIT.usage)
+  assert.match(several.stderr, /month-close, daily-ops/)
+  assert.match(several.stderr, /--audit/)
+  assert.ok(!several.requests.some((q) => q.method === REPORT))
+})
+
+test('no help text names month-close as the audit', () => {
+  for (const c of COMMANDS) {
+    assert.ok(!/month-close/.test(JSON.stringify(c.input ?? {})), `${c.name} input names month-close`)
+    assert.ok(!/month-close audit/.test(c.description), `${c.name} description defaults to month-close`)
+  }
 })
 
 test('audit extracts lists the rows; --system fetches that file, csv by its extension', async () => {
   const rows = [{ system: 'NetSuite', records: 120, filePath: 'dbresource://x/ns.csv' }, { system: 'OMS', records: 118, filePath: 'dbresource://x/oms.json' }]
   const handlers = { [EXTRACTS]: () => ({ ok: true, extracts: rows }), [OUTPUT]: () => ({ ok: true, outputFile: { contentText: 'id\n1', contentType: 'text/csv' } }) }
-  const list = await go(['audit', 'extracts', '--check', 'invoices-without-etail-id', '--period', '2026-10'], handlers)
+  const list = await go(['audit', 'extracts', '--check', 'invoices-without-etail-id', '--period', '2026-10'], { ...handlers, [AUDITS]: ONE_AUDIT })
   assert.equal(list.exitCode, 0, list.stderr)
-  assert.deepEqual(list.requests[0]!.params, { audit: 'month-close', period: '2026-10', check: 'invoices-without-etail-id' })
+  assert.deepEqual(sent(list, EXTRACTS), { audit: 'month-close', period: '2026-10', check: 'invoices-without-etail-id' })
   assert.deepEqual(JSON.parse(list.stdout).extracts, rows)
   assert.ok(!list.requests.some((q) => q.method === OUTPUT), 'no file read without --system')
-  const file = await go(['audit', 'extracts', '--check', 'c1', '--period', '2026-10', '--date', '2026-10-08', '--system', 'netsuite'], handlers)
+  const file = await go(['audit', 'extracts', '--check', 'c1', '--period', '2026-10', '--date', '2026-10-08', '--system', 'netsuite'], { ...handlers, [AUDITS]: ONE_AUDIT })
   assert.equal(file.exitCode, 0, file.stderr)
-  assert.deepEqual(file.requests[1]!.params, { fileName: 'dbresource://x/ns.csv', format: 'csv' })
+  assert.deepEqual(sent(file, OUTPUT), { fileName: 'dbresource://x/ns.csv', format: 'csv' })
   assert.equal(JSON.parse(file.stdout).content.contentText, 'id\n1')
-  const missing = await go(['audit', 'extracts', '--check', 'c1', '--period', '2026-10', '--system', 'Shopify'], handlers)
+  const missing = await go(['audit', 'extracts', '--check', 'c1', '--period', '2026-10', '--system', 'Shopify'], { ...handlers, [AUDITS]: ONE_AUDIT })
   assert.equal(missing.exitCode, EXIT.failed)
   assert.match(missing.stderr, /kept: NetSuite, OMS/)
   assert.equal((await go(['audit', 'extracts', '--period', '2026-10'], {})).exitCode, EXIT.usage)
@@ -424,7 +458,7 @@ test('every command calls only allowlisted methods and carries a description', a
     assert.ok(command.description.length > 40, `${name} needs a real description`)
     assert.equal(command.tenant, 'required', name)
   }
-  const handlers: Record<string, any> = { ...connections, [NS_OPTIONS]: () => ({ ok: true, options: {} }), [NS_QUERIES]: () => ({ ok: true, queries: [] }), [OMS_SCHEMA]: () => ({ ok: true, schema: {} }), [SAVED_RUNS]: savedRuns, [RUN_DIFF]: () => ({ ok: true, runResult: { reconciliationRunResultId: 'X' } }), [RUN_STATUS]: () => ({ ok: true, statusEnumId: 'AUT_STAT_SUCCESS' }), [OUTPUTS]: () => ({ ok: true, generatedOutputs: [{ fileName: 'f.json' }] }), [OUTPUT_DIFFS]: () => ({ ok: true, differences: [] }), [AUDITS]: () => ({ ok: true, audits: [] }), 'facade.ReconciliationFacadeServices.get#GeneratedOutput': () => ({ ok: true, outputFile: { contentText: '{}' } }), [REPORT]: () => ({ ok: true, report: { schema: 'x' } }), [FINDING]: () => ({ ok: true, finding: { schema: 'x' } }), [BY_ORDER]: () => ({ ok: true, findings: [] }), [VERIFY]: () => ({ ok: true, submitted: true }), [PROGRESS]: () => ({ ok: true, progress: {} }), [SETTINGS]: () => ({ ok: true, settings: {} }), [EXTRACTS]: () => ({ ok: true, extracts: [{ system: 'OMS', filePath: 'a.json' }] }) }
+  const handlers: Record<string, any> = { ...connections, [NS_OPTIONS]: () => ({ ok: true, options: {} }), [NS_QUERIES]: () => ({ ok: true, queries: [] }), [OMS_SCHEMA]: () => ({ ok: true, schema: {} }), [SAVED_RUNS]: savedRuns, [RUN_DIFF]: () => ({ ok: true, runResult: { reconciliationRunResultId: 'X' } }), [RUN_STATUS]: () => ({ ok: true, statusEnumId: 'AUT_STAT_SUCCESS' }), [OUTPUTS]: () => ({ ok: true, generatedOutputs: [{ fileName: 'f.json' }] }), [OUTPUT_DIFFS]: () => ({ ok: true, differences: [] }), [AUDITS]: ONE_AUDIT, 'facade.ReconciliationFacadeServices.get#GeneratedOutput': () => ({ ok: true, outputFile: { contentText: '{}' } }), [REPORT]: () => ({ ok: true, report: { schema: 'x' } }), [FINDING]: () => ({ ok: true, finding: { schema: 'x' } }), [BY_ORDER]: () => ({ ok: true, findings: [] }), [VERIFY]: () => ({ ok: true, submitted: true }), [PROGRESS]: () => ({ ok: true, progress: {} }), [SETTINGS]: () => ({ ok: true, settings: {} }), [EXTRACTS]: () => ({ ok: true, extracts: [{ system: 'OMS', filePath: 'a.json' }] }) }
   for (const argv of [['systems'], ['describe', 'NS1'], ['describe', 'OMS1'], ['runs'], ['run', 'start', 'R1'], ['run', 'status', 'X'], ['run', 'wait', 'X'], ['result', 'R1'], ['result', 'R1', '--content'], ['audits'], ['report'], ['findings', 'show', 'F-1'], ['findings', 'by-order'], ['findings', 'recheck', 'F-1'], ['audit', 'progress'], ['audit', 'settings'], ['audit', 'extracts', '--check', 'c1', '--period', '2026-10', '--system', 'OMS']]) {
     const r = await go(argv, handlers)
     assert.equal(r.exitCode, 0, `${argv.join(' ')}: ${r.stderr}`)
