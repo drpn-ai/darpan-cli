@@ -55,6 +55,8 @@ export interface AllowedMethod {
   writes: boolean
   /** DAR-CLI-008: the method's parameters from the contract. */
   inputs?: { name: string; required: boolean }[]
+  /** DAR-BE-510: only a loop key may call it; `darpan api` does not list it. */
+  loopOnly?: true
 }
 
 export function loadAllowedMethods(): AllowedMethod[] {
@@ -288,7 +290,7 @@ const api: Command = {
   tenant: 'none',
   auth: false,
   async run() {
-    const methods = loadAllowedMethods()
+    const methods = loadAllowedMethods().filter((m) => !m.loopOnly)
     return { count: methods.length, methods }
   },
 }
@@ -296,11 +298,11 @@ const api: Command = {
 const call: Command = {
   name: 'call',
   summary: 'call <method> [--params <json>] [--yes]  call one allowlisted method',
-  description: 'Call one method from `darpan api` as you, in the chosen tenant. A method marked writes: true changes something and is sent only with --yes; the server still checks your role, exactly as in the app.',
+  description: 'Call one method listed by `darpan api`, or a loop-only method a loop key may call, as you, in the chosen tenant. A method marked writes: true changes something and is sent only with --yes; the server still checks your role, exactly as in the app.',
   input: {
     type: 'object',
     properties: {
-      method: { type: 'string', description: 'Method name from `darpan api`' },
+      method: { type: 'string', description: 'Method name from `darpan api` (or a loop-only method, for a loop key)' },
       params: { type: 'object', description: 'Method parameters' },
       yes: { type: 'boolean', description: 'Send a method that changes something (writes: true in `darpan api`)' },
     },
@@ -1139,7 +1141,8 @@ const queryRun: Command = {
 const CONCLUSIONS = 'facade.RunConclusionFacadeServices'
 const MAX_TREE = 500_000
 /** The node fields save#RunConclusions reads; `label` is the code's name, shown by `show`, never sent back. */
-const NODE_FIELDS = ['key', 'parent', 'conclusion', 'bucket', 'question', 'fix', 'outcome', 'engine', 'suggestedFilterJson', 'owner', 'conditions'] as const
+const NODE_FIELDS = ['key', 'parent', 'conclusion', 'bucket', 'question', 'fix', 'outcome', 'engine', 'suggestedFilterJson', 'owner',
+  'fixedWhen', 'fixWhere', 'fixOwner', 'headline', 'carry', 'conditions'] as const
 const CONDITION_FIELDS = ['subject', 'presence', 'keyScope', 'quantifier', 'field', 'operator', 'values', 'checkLabel'] as const
 
 const savedRunIdOf = (value: unknown, command: string): string => {
@@ -1150,9 +1153,11 @@ const savedRunIdOf = (value: unknown, command: string): string => {
 
 const pick = (row: Row, fields: readonly string[]): Row => Object.fromEntries(fields.filter((f) => row[f] !== undefined).map((f) => [f, row[f]]))
 
-/** A node as save#RunConclusions takes it, so `show` output saves back unchanged. */
+/** A node as save#RunConclusions takes it, so `show` output saves back unchanged. The save keeps a fix-owed node's
+ *  outcome blank; FIX, the word proposals use for it, is sent as blank (DAR-BE-513). */
 function nodeForSave(node: Row): Row {
   const out = pick(node, NODE_FIELDS)
+  if (out.outcome === 'FIX') out.outcome = null
   out.conditions = asRows(node.conditions).map((c) => pick(c, CONDITION_FIELDS))
   return out
 }
@@ -1185,7 +1190,7 @@ const conclusionsShow: Command = {
   name: 'conclusions show',
   summary: 'conclusions show <savedRunId>          a run\'s conclusion tree, in the shape `conclusions save` takes',
   description:
-    'A run\'s conclusion tree in order: each node\'s key, parent, cause code and its label, bucket, fix text, outcome (EXPECTED/HIDE), owner (on an EXPECTED node, the checkCode of the check that reports its rows) and conditions, plus the run\'s lookups, the tenant\'s cause catalog and the condition vocabulary (buckets, operators, presence, key scopes, quantifiers). Save the `conclusions` list to a file, edit it, and give it to `conclusions save`. Read only.',
+    'A run\'s conclusion tree in order: each node\'s key, parent, cause code and its label, bucket, fix text, outcome (EXPECTED, HIDE, or blank: fix owed, the finding stays open), owner (on an EXPECTED node, the checkCode of the check that reports its rows) and conditions, plus the run\'s lookups, the tenant\'s cause catalog and the condition vocabulary (buckets, operators, presence, key scopes, quantifiers). Save the `conclusions` list to a file, edit it, and give it to `conclusions save`. Read only.',
   input: { type: 'object', properties: { savedRunId: { type: 'string', description: 'The run, e.g. RS_100515; `darpan audit settings` names each check\'s run' } }, required: ['savedRunId'] },
   tenant: 'required',
   positional: ['savedRunId'],
@@ -1200,7 +1205,7 @@ const conclusionsSave: Command = {
   name: 'conclusions save',
   summary: 'conclusions save <savedRunId> (--file <json> | --tree <json>) [--yes]   replace a run\'s conclusion tree',
   description:
-    'Replaces a run\'s whole conclusion tree with the one given: the `conclusions` list from `conclusions show` (or that whole document), edited. Without --yes it only answers what would change, node by node (added, removed, changed fields); with --yes it saves. A node keeps its outcome, engine and suggested filter when it leaves them out (same key, same cause). Lookups and the Unexplained setting are left as they are. An empty tree is refused: clear a tree in the app. Changes are read by the next run; no sync is needed. Needs editor or admin.',
+    'Replaces a run\'s whole conclusion tree with the one given: the `conclusions` list from `conclusions show` (or that whole document), edited. Without --yes it only answers what would change, node by node (added, removed, changed fields); with --yes it saves. A node keeps its outcome, engine and suggested filter when it leaves them out (same key, same cause); outcome FIX is saved as blank (fix owed). Lookups and the Unexplained setting are left as they are. An empty tree is refused: clear a tree in the app. Changes are read by the next run; no sync is needed. Needs editor or admin.',
   input: {
     type: 'object',
     properties: {
@@ -1412,6 +1417,8 @@ function confirmArg(values: string[]): string {
   return `--confirm '${body.replace(/'/g, "'\\''")}'`
 }
 
+const OUTCOMES = ['EXPECTED', 'HIDE', 'FIX']
+
 const causeAdd: Command = {
   name: 'cause add',
   summary: 'cause add --run <savedRunId> --code <code> --when "<field> <OP> [value]" --words "..."  propose a new cause',
@@ -1426,6 +1433,7 @@ const causeAdd: Command = {
       parent: { type: 'string', description: 'A parent cause code, when this refines one' },
       bucket: { type: 'string', description: 'The bucket the cause applies to (optional)' },
       fix: { type: 'string', description: 'What to do about it, as the audit shows it (optional)' },
+      outcome: { type: 'string', description: 'EXPECTED, HIDE or FIX: what the audit does with rows of this cause (a new node needs one)' },
       words: WORDS_PROP, finding: FINDING_PROP, reason: REASON_PROP,
     },
     required: ['run', 'code', 'words'],
@@ -1440,6 +1448,11 @@ const causeAdd: Command = {
     for (const [key, field] of [['parent', 'parentConclusionCode'], ['bucket', 'bucket'], ['fix', 'fixActionTemplate']] as const) {
       const value = text(args[key])
       if (value && args[key] !== true) row[field] = value
+    }
+    const outcome = text(args.outcome)
+    if (outcome !== undefined) {
+      if (!OUTCOMES.includes(outcome)) throw usageError('--outcome is EXPECTED, HIDE or FIX.', 'example: --outcome HIDE')
+      row.outcome = outcome
     }
     if (conditions.length) row.conditions = conditions
     return propose(ctx, 'CONCLUSION_ROWS', { savedRunId: run }, { rows: [row] }, common)
@@ -1668,6 +1681,190 @@ const lookup: Command = {
   },
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// DAR-BE-510: the words darpan-loops calls with a LOOP-scope key to triage a run's Unexplained rows. Each is a thin call;
+// the server enforces every guard. Writes send only with --yes and otherwise preview.
+// ---------------------------------------------------------------------------------------------------------------
+const AGENT_READ = 'facade.AgentReadFacadeServices'
+
+const listArg = (value: unknown, flag: string, command: string, example: string, objects = false): unknown[] => {
+  if (!Array.isArray(value)) throw usageError(`${command} needs --${flag} as a JSON list.`, example)
+  if (objects && value.some((v) => typeof v !== 'object' || v === null || Array.isArray(v))) throw usageError(`Every item of --${flag} must be a JSON object.`, example)
+  return value
+}
+
+const triageFacts: Command = {
+  name: 'triage facts',
+  summary: 'triage facts <runResultId> [--max N] [--peek [--keys <json>]]   the facts a run\'s triage reads; claims the rows it answers',
+  description:
+    'The facts a run\'s Unexplained-row triage reads: the rows not yet triaged (at most --max), the run\'s tree with every node\'s outcome and fix, the tenant\'s causes, look-alikes and knowledge. With --peek nothing is claimed and nothing is written (a dry look); --keys (a JSON list of record keys, only with --peek) answers just those rows and skips reading who last changed each node. Without it, every call claims the rows it returns for 30 minutes (it is sent without --yes on purpose: a loop needs a plain call), so a second call for the same run answers none until the claim expires; `facts.claimed` names them for `triage sort --claimed`. Needs editor or admin.',
+  input: {
+    type: 'object',
+    properties: {
+      runResultId: { type: 'string', description: 'The run result to triage' },
+      max: { type: 'integer', description: 'Most rows to claim (default: the tenant\'s setting)' },
+      peek: { type: 'boolean', description: 'Look only: claim nothing and write nothing (bare, or =true / =false)' },
+      keys: { type: 'array', description: 'With --peek only: just these record keys, e.g. ["K1","K2"]' },
+    },
+    required: ['runResultId'],
+  },
+  tenant: 'required',
+  positional: ['runResultId'],
+  async run(ctx, args) {
+    const runResultId = required(args, 'runResultId', 'triage facts', 'example: darpan triage facts RR_100')
+    const params: Row = { runResultId }
+    if (args.max !== undefined) params.maxRows = positiveInt(args, 'max')
+    if (args.peek === true) params.peek = true
+    if (args.keys !== undefined) {
+      if (args.peek !== true) throw usageError('--keys is only for a peek.', 'example: darpan triage facts RR_100 --peek --keys \'["K1"]\'')
+      params.recordKeys = listArg(args.keys, 'keys', 'triage facts', 'example: --keys \'["K1","K2"]\'')
+    }
+    const { ok: _ok, messages: _messages, errors: _errors, ...rest } = await ctx.session.call<Row>(`${AGENT_READ}.get#RunTriageFacts`, params)
+    return rest
+  },
+}
+
+const triageSort: Command = {
+  name: 'triage sort',
+  summary: 'triage sort <runResultId> --sorts <json> --claimed <json> [--yes]   record a triage\'s sorts',
+  description:
+    'Records a triage\'s sort of the rows it claimed (`triage facts`): --sorts is a list of {recordKey, sort, code, proposalId, reason, row} (sort is EXISTING_CAUSE, NEW_CAUSE, NEEDS_CODE or UNKNOWN); --claimed is the list of record keys `triage facts` claimed (may be empty). An EXISTING_CAUSE sort may carry row, a conclusion row of its code ({conclusionCode, outcome, carry "Y" or absent, bucket, fixActionTemplate, parentConclusionCode, conditions [{subject, fieldExpression, operator, checkValue}]}): only a loop\'s key (LOOP scope) may send one; the server makes one run-triage proposal per identical row, at most 3 a call (or links the open one), and answers its ids in proposals, the refused ones in refused. A claimed row left out of --sorts is released for the next run. Sent with source LOOPS. Without --yes it only previews. Needs editor or admin.',
+  input: {
+    type: 'object',
+    properties: {
+      runResultId: { type: 'string', description: 'The run result triaged' },
+      sorts: { type: 'array', description: 'The sorts: [{"recordKey":"K1","sort":"EXISTING_CAUSE","code":"CONC_1","reason":"...","row":{"conclusionCode":"CONC_1","conditions":[{"subject":"FILE_1","fieldExpression":"status","operator":"IN","checkValue":"A,B"}]}}]' },
+      claimed: { type: 'array', description: 'The record keys `triage facts` claimed; [] when none' },
+      yes: { type: 'boolean', description: 'Record them; without this only a preview is answered' },
+    },
+    required: ['runResultId', 'sorts', 'claimed'],
+  },
+  tenant: 'required',
+  positional: ['runResultId'],
+  async run(ctx, args) {
+    const runResultId = required(args, 'runResultId', 'triage sort', 'example: darpan triage sort RR_100 --sorts \'[]\' --claimed \'[]\' --yes')
+    const sorts = listArg(args.sorts, 'sorts', 'triage sort', 'example: --sorts \'[{"recordKey":"K1","sort":"UNKNOWN"}]\'', true)
+    const claimed = listArg(args.claimed, 'claimed', 'triage sort', 'example: --claimed \'["K1"]\' (use [] when none)')
+    const params = { runResultId, sorts, source: 'LOOPS', claimed }
+    if (args.yes !== true) return { runResultId, sorts: sorts.length, claimed: claimed.length, recorded: false, preview: true, next: 'run it again with --yes to record' }
+    const { ok: _ok, messages: _messages, errors: _errors, ...rest } = await ctx.session.call<Row>(`${CHANGE}.record#RunTriageSort`, params)
+    return rest
+  },
+}
+
+const changePropose: Command = {
+  name: 'change propose',
+  summary: 'change propose --run <savedRunId> --rows <json> --reason <text> [--yes]   propose conclusion rows on a run',
+  description:
+    'Proposes conclusion rows on a run (CONCLUSION_ROWS): --rows is the list of rows, each with conclusionCode, outcome (EXPECTED, HIDE or FIX; required on a new node), carry ("Y" or left out; "Y" only with EXPECTED), why and conditions (each with subject FILE_1 or FILE_2, fieldExpression, operator and checkValue). --reason is your reason in a sentence; it is kept as the words that asked for it. The server plans and backtests it; nothing changes until `change apply`. Without --yes it only previews. Needs editor or admin.',
+  input: {
+    type: 'object',
+    properties: {
+      run: { type: 'string', description: 'The savedRunId the rows belong to' },
+      rows: { type: 'array', description: 'Conclusion rows: [{"conclusionCode":"CONC_1","outcome":"EXPECTED","carry":"Y","why":"...","conditions":[{"subject":"FILE_1","fieldExpression":"status","operator":"IN","checkValue":"A,B"}]}]' },
+      reason: { type: 'string', description: 'Why, in a sentence' },
+      yes: { type: 'boolean', description: 'Propose it; without this only a preview is answered' },
+    },
+    required: ['run', 'rows', 'reason'],
+  },
+  tenant: 'required',
+  async run(ctx, args) {
+    const run = required(args, 'run', 'change propose', 'example: --run RS_100515')
+    const rows = listArg(args.rows, 'rows', 'change propose', 'example: --rows \'[{"conclusionCode":"CONC_1","outcome":"HIDE"}]\'', true)
+    if (rows.length === 0) throw usageError('--rows is empty.', 'give at least one row')
+    const reason = required(args, 'reason', 'change propose', 'example: --reason "Same cause as the other runs"')
+    if (args.yes !== true) return { savedRunId: run, rows: rows.length, proposed: false, preview: true, next: 'run it again with --yes to propose' }
+    const params = { kind: 'CONCLUSION_ROWS', target: { savedRunId: run }, after: { rows }, personWords: reason, reasonText: reason }
+    const { ok: _ok, messages: _messages, errors: _errors, ...rest } = await ctx.session.call<Row>(`${CHANGE}.propose#AuditChange`, params)
+    return rest
+  },
+}
+
+const kbSearch: Command = {
+  name: 'kb search',
+  summary: 'kb search <words> [--kind K] [--limit N]   knowledge entries that match, best first',
+  description: 'The knowledge entries for the active tenant (its own and the product\'s, the ones meant for agents) that match the words, best first: key, tier, title, text. --kind keeps one kind (e.g. join-key); --limit is at most 20. Read only.',
+  input: {
+    type: 'object',
+    properties: {
+      words: { type: 'string', description: 'What to look for' },
+      kind: { type: 'string', description: 'Only entries of this kind, e.g. join-key' },
+      limit: { type: 'integer', description: 'Most entries (at most 20)' },
+    },
+    required: ['words'],
+  },
+  tenant: 'required',
+  positional: ['words'],
+  async run(ctx, args) {
+    const words = required(args, 'words', 'kb search', 'example: darpan kb search "gift card refund"')
+    const params: Row = { words }
+    const kind = text(args.kind)
+    if (kind && args.kind !== true) params.kind = kind
+    if (args.limit !== undefined) params.limit = positiveInt(args, 'limit')
+    const { ok: _ok, messages: _messages, errors: _errors, ...rest } = await ctx.session.call<Row>(`${AGENT_READ}.search#TenantAgentKnowledge`, params)
+    return rest
+  },
+}
+
+const kbShow: Command = {
+  name: 'kb show',
+  summary: 'kb show <key>                     one knowledge entry, whole',
+  description: 'One knowledge entry whole (the active tenant\'s or the product\'s, meant for agents): key, tier, title, text, systems, kind, tags. A key that is unknown or not yours reads as not found. Read only.',
+  input: { type: 'object', properties: { key: { type: 'string', description: 'The entry\'s key, from `kb search`' } }, required: ['key'] },
+  tenant: 'required',
+  positional: ['key'],
+  async run(ctx, args) {
+    const key = required(args, 'key', 'kb show', 'run `darpan kb search "<words>"` for a key')
+    const { ok: _ok, messages: _messages, errors: _errors, ...rest } = await ctx.session.call<Row>(`${AGENT_READ}.get#TenantAgentKnowledgeEntry`, { key })
+    return rest
+  },
+}
+
+const conclusionsHistory: Command = {
+  name: 'conclusions history',
+  summary: 'conclusions history <savedRunId> [--limit N]   the config versions that changed a run\'s conclusion nodes',
+  description: 'The tenant\'s config versions that changed this run\'s conclusion nodes, newest first: who, the note, the agent proposal behind it, and which nodes were added, removed or changed. --limit is at most 20. Read only.',
+  input: {
+    type: 'object',
+    properties: {
+      savedRunId: { type: 'string', description: 'The run, e.g. RS_100515' },
+      limit: { type: 'integer', description: 'Most versions (at most 20)' },
+    },
+    required: ['savedRunId'],
+  },
+  tenant: 'required',
+  positional: ['savedRunId'],
+  async run(ctx, args) {
+    const params: Row = { savedRunId: savedRunIdOf(args.savedRunId, 'conclusions history') }
+    if (args.limit !== undefined) params.limit = positiveInt(args, 'limit')
+    const { ok: _ok, messages: _messages, errors: _errors, ...rest } = await ctx.session.call<Row>(`${CONCLUSIONS}.get#RunConclusionHistory`, params)
+    return rest
+  },
+}
+
+const usageRecord: Command = {
+  name: 'usage record',
+  summary: 'usage record --params <json> [--yes]   report a loop\'s run-triage model spend',
+  description:
+    'Reports a loop\'s run-triage model spend to the tenant\'s agent ledger: --params is {role: RUN_TRIAGE, source: LOOPS, model, inputTokens, outputTokens, costMicroUsd, runResultId}; once per run result. Only a loop key may call it; the server refuses a person. Without --yes it only previews.',
+  input: {
+    type: 'object',
+    properties: {
+      params: { type: 'object', description: '{"role":"RUN_TRIAGE","source":"LOOPS","model":"...","inputTokens":0,"outputTokens":0,"costMicroUsd":0,"runResultId":"RR_1"}' },
+      yes: { type: 'boolean', description: 'Report it; without this only a preview is answered' },
+    },
+    required: ['params'],
+  },
+  tenant: 'required',
+  async run(ctx, args) {
+    const params = args.params
+    if (typeof params !== 'object' || params === null || Array.isArray(params)) throw usageError('usage record needs --params as a JSON object.', 'example: --params \'{"role":"RUN_TRIAGE","source":"LOOPS","model":"m","inputTokens":1,"outputTokens":1,"costMicroUsd":1,"runResultId":"RR_1"}\'')
+    if (args.yes !== true) return { params, recorded: false, preview: true, next: 'run it again with --yes to record' }
+    const { ok: _ok, messages: _messages, errors: _errors, ...rest } = await ctx.session.call<Row>(`${CHANGE}.record#AgentUsage`, params as Row)
+    return rest
+  },
+}
+
 export const COMMANDS: Command[] = [
   login, logout, whoami, tenants, tenantUse, api, call,
   systems, describe, runs, runStart, runStatusCommand, runWait, result, audits, report, findingsList, findingsShow, findingsByOrder, findingsRecheck, monthExport,
@@ -1675,6 +1872,7 @@ export const COMMANDS: Command[] = [
   conclusionsShow, conclusionsSave, conclusionsCode, automationSync, configRestore,
   lookup, causeAdd, causeExpect, causePropose, changeList, changeShow, changePlan, changeApply, changeReject, changeRevert, findingsLookalikes,
   queryRun,
+  triageFacts, triageSort, changePropose, kbSearch, kbShow, conclusionsHistory, usageRecord,
 ]
 
 /** Longest command name that prefixes the positional words; the rest are its positionals. */

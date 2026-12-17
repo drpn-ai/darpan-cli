@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url'
 import { GUIDE } from './guide.ts'
 import { runMcp } from './mcp.ts'
 
+const BOOLEAN_WORD = /^(true|false|yes|no|y|n|1|0|on|off)$/i
+
 export type Flags = Record<string, string | boolean>
 
 /** Flags that never take a value, whatever the command. Each command's own boolean inputs are added from its schema. */
@@ -32,8 +34,11 @@ export function parseArgs(argv: string[], booleanFlags: Set<string> = new Set(GL
     const eq = token.indexOf('=')
     const name = eq > 0 ? token.slice(2, eq) : token.slice(2)
     if (eq > 0) flags[name] = token.slice(eq + 1)
-    else if (booleanFlags.has(name)) flags[name] = true
-    else if (i + 1 < argv.length && !argv[i + 1]!.startsWith('--')) flags[name] = argv[++i]!
+    else if (booleanFlags.has(name)) {
+      // `--yes false` must not read as yes with a stray word after it: a boolean-looking next word is a usage error.
+      if (i + 1 < argv.length && BOOLEAN_WORD.test(argv[i + 1]!)) throw new CliError(`--${name} takes no value; write --${name} or --${name}=false (to pass a value, put it before the flag).`, EXIT.usage, `example: --${name}=false`)
+      flags[name] = true
+    } else if (i + 1 < argv.length && !argv[i + 1]!.startsWith('--')) flags[name] = argv[++i]!
     else flags[name] = true
   }
   return { positionals, flags }
@@ -60,7 +65,10 @@ export function toArgs(command: Command, positionals: string[], flags: Flags): R
     } else if (spec.type === 'number') {
       args[name] = Number(value)
     } else if (spec.type === 'boolean') {
-      args[name] = value === true || value === 'true'
+      // Strict: `--flag` or `--flag=true|false` only; anything else must not silently become false (a claiming call).
+      const word = value === true ? 'true' : String(value).toLowerCase()
+      if (word !== 'true' && word !== 'false') throw new CliError(`--${flag} takes no value, or =true or =false (got "${String(value)}").`, EXIT.usage, `example: --${flag}`)
+      args[name] = word === 'true'
     } else {
       args[name] = value
     }
@@ -174,7 +182,13 @@ export async function run(argv: string[], options: RunOptions): Promise<RunOutpu
 
   // Two passes: the first finds the command; the second reads the flags with that command's boolean inputs, so a
   // boolean flag never swallows the word after it (`--differences 100`, `--reverse R2`).
-  const first = parseArgs(argv)
+  let first: ReturnType<typeof parseArgs>
+  try {
+    first = parseArgs(argv)
+  } catch (error) {
+    if (error instanceof CliError) return fail(error.message, error.exitCode, error.next, error.details)
+    throw error
+  }
   if (first.flags.help || first.positionals.length === 0 || first.positionals[0] === 'help') {
     const asked = matchCommand(first.positionals[0] === 'help' ? first.positionals.slice(1) : first.positionals)
     return { exitCode: EXIT.ok, stdout: asked ? commandHelp(asked.command) : helpText(), stderr: '' }
@@ -183,7 +197,14 @@ export async function run(argv: string[], options: RunOptions): Promise<RunOutpu
   if (first.positionals[0] === 'mcp') return fail('`darpan mcp` serves over stdio and is started by an MCP client.', EXIT.usage, 'run `claude mcp add darpan -- darpan mcp`')
   const found = matchCommand(first.positionals)
   if (!found) return fail(`Unknown command "${first.positionals.join(' ')}".`, EXIT.usage, 'run `darpan --help`')
-  const { positionals, flags } = parseArgs(argv, booleanFlagsOf(found.command))
+  let parsed: ReturnType<typeof parseArgs>
+  try {
+    parsed = parseArgs(argv, booleanFlagsOf(found.command))
+  } catch (error) {
+    if (error instanceof CliError) return fail(error.message, error.exitCode, error.next, error.details)
+    throw error
+  }
+  const { positionals, flags } = parsed
   const matched = matchCommand(positionals)
   if (!matched) return fail(`Unknown command "${positionals.join(' ')}".`, EXIT.usage, 'run `darpan --help`')
   const { command, rest } = matched

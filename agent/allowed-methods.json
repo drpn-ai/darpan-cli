@@ -1444,6 +1444,10 @@
         "required": false
       },
       {
+        "name": "afterRunDay",
+        "required": false
+      },
+      {
         "name": "isActive",
         "required": false
       },
@@ -1680,6 +1684,10 @@
       },
       {
         "name": "schedule",
+        "required": false
+      },
+      {
+        "name": "recheckEndedPeriods",
         "required": false
       },
       {
@@ -3459,6 +3467,97 @@
     ]
   },
   {
+    "method": "facade.AgentReadFacadeServices.get#RunTriageFacts",
+    "description": "DAR-BE-510. The facts a run's triage reads, and the claim on its rows: the run result's Unexplained rows not yet triaged with the same data (at most maxRows, each with its view and ages), the run's tree with every node's outcome, carry, fix, both sides' conditions and the config version that last changed it (why), the tenant's causes, look-alikes and knowledge. The rows answered are claimed for the caller (the same claim the backend's own triage makes), so a second call for the same run answers none; with peek true nothing is claimed or written. It lives with the reads but writes: unless peek, it claims the rows it answers. The ACTIVE tenant only (no tenant id is taken); a normal call writes a claim and a peek writes nothing, but a viewer is refused either way. Another tenant's result reads as not found.",
+    "writes": true,
+    "inputs": [
+      {
+        "name": "runResultId",
+        "required": true
+      },
+      {
+        "name": "maxRows",
+        "required": false
+      },
+      {
+        "name": "recordKeys",
+        "required": false
+      },
+      {
+        "name": "peek",
+        "required": false
+      }
+    ]
+  },
+  {
+    "method": "facade.AgentReadFacadeServices.search#TenantAgentKnowledge",
+    "description": "DAR-BE-510. For the loop key: the knowledge entries (the active tenant's and the product's, audience agent only, past-review ones left out) that match the words, best first. Wraps search#AgentKnowledge. The tenant is the active one, never a parameter.",
+    "writes": false,
+    "inputs": [
+      {
+        "name": "words",
+        "required": true
+      },
+      {
+        "name": "kind",
+        "required": false
+      },
+      {
+        "name": "limit",
+        "required": false
+      }
+    ]
+  },
+  {
+    "method": "facade.AgentReadFacadeServices.get#TenantAgentKnowledgeEntry",
+    "description": "DAR-BE-510. For the loop key: one knowledge entry whole (the active tenant's or the product's, audience agent, not past review). A key that is unknown, another tenant's, or meant for the team or dev reads as not found.",
+    "writes": false,
+    "inputs": [
+      {
+        "name": "key",
+        "required": true
+      }
+    ]
+  },
+  {
+    "method": "facade.RunConclusionFacadeServices.get#RunConclusionHistory",
+    "description": "DAR-BE-510. For the loop key: the active tenant's config versions (the ones config restore reads) that changed this run's conclusion nodes, newest first. Each is the save that added, removed or changed a node, with who, the note and the agent proposal behind it (null when the save was not an applied proposal). An unknown run, or another tenant's, answers none.",
+    "writes": false,
+    "inputs": [
+      {
+        "name": "savedRunId",
+        "required": true
+      },
+      {
+        "name": "limit",
+        "required": false
+      }
+    ]
+  },
+  {
+    "method": "facade.AgentChangeFacadeServices.record#RunTriageSort",
+    "description": "DAR-BE-510. A loop's sorts of the run result's rows it claimed (get#RunTriageFacts), stored as the backend's own triage stores them (RunTriage rows, source LOOPS kept in the evidence). A claimed row not in sorts is released for the next run (TRIED); claimed names the rows this caller claimed, and only those are sorted or released. The one run-triage write: an EXISTING_CAUSE sort may carry row (a CONCLUSION_ROWS row of its code); sorts with the same code and row become one proposal through the backend triage's own path (origin AGENT, runTriage, the run-record conversation, provenance traced to those rows), or are linked to the open one with the same change, and each sort keeps that proposal's id. Refused with nothing written when a key holds no live claim on the run result (\"Row KEY was not claimed by this triage.\"), a sort is not EXISTING_CAUSE, NEW_CAUSE, NEEDS_CODE or UNKNOWN, a row is on any other sort, names another code or is not an object, a sort names both a proposal and a row, a row comes from a session that is not a loop's (LOOP-scope CLI key), a proposal is not the tenant's, or the source is not LOOPS. The ACTIVE tenant only (no tenant id is taken); a viewer is refused; another tenant's result reads as not found.",
+    "writes": true,
+    "inputs": [
+      {
+        "name": "runResultId",
+        "required": true
+      },
+      {
+        "name": "sorts",
+        "required": false
+      },
+      {
+        "name": "source",
+        "required": true
+      },
+      {
+        "name": "claimed",
+        "required": false
+      }
+    ]
+  },
+  {
     "method": "facade.LookupFacadeServices.lookup#Order",
     "description": "Answers an id (a Shopify order id or name, a HotWax order or return id, a NetSuite number, any spelling) from what Darpan already holds: the ID index's records that carry it, the records they connect to, and the tenant's open findings on any of them. Calls no connected system; an id no Darpan read has seen yet comes back notSeen.",
     "writes": false,
@@ -3539,5 +3638,41 @@
         "required": true
       }
     ]
+  },
+  {
+    "method": "facade.AgentChangeFacadeServices.record#AgentUsage",
+    "description": "DAR-BE-510. The model spend of a loop's run triage, put on the active tenant's agent ledger (an AgentTurn of role RUN_TRIAGE, outcome WRITER, started now), where the tenant's daily cost cap and spend views count it with the backend's own agent spend. The loop prices its call; the cost is kept as given. Only a loop key (LOOP scope) may call it, only for a tenant listed in darpan.agent.runTriage.loopsTenants, once per run result. Refused with nothing written when the run result is not the tenant's, role is not RUN_TRIAGE, source is not LOOPS, the model is blank or over 100 characters, a number is negative, tokens exceed 2,000,000 or the cost exceeds 5,000,000 micro-dollars. The ACTIVE tenant only (no tenant id is taken); a viewer is refused.",
+    "writes": true,
+    "inputs": [
+      {
+        "name": "runResultId",
+        "required": true
+      },
+      {
+        "name": "role",
+        "required": true
+      },
+      {
+        "name": "source",
+        "required": true
+      },
+      {
+        "name": "model",
+        "required": true
+      },
+      {
+        "name": "inputTokens",
+        "required": true
+      },
+      {
+        "name": "outputTokens",
+        "required": true
+      },
+      {
+        "name": "costMicroUsd",
+        "required": true
+      }
+    ],
+    "loopOnly": true
   }
 ]

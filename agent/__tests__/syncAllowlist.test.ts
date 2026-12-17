@@ -54,3 +54,14 @@ test('the read-only fresh queries are reads though their verb is run (DAR-CLI-00
   }
   assert.equal(isWriteMethod('facade.TenantScriptFacadeServices.run#TenantQuery'), true)
 })
+
+test('LOOP_ONLY methods are bundled and marked loopOnly; get#RunTriageFacts counts as a write', async () => {
+  const { extractLoopOnly } = await import('../scripts/sync-allowlist.ts')
+  const source = `${FIXTURE}\nclass X { static final Set<String> LOOP_ONLY = ["facade.L.record#Usage"] as Set<String> }`
+  assert.deepEqual(extractLoopOnly(source), ['facade.L.record#Usage'])
+  assert.deepEqual(extractLoopOnly(FIXTURE), [])
+  const built = buildAllowedMethods(source)
+  assert.deepEqual(built.find((m) => m.method === 'facade.L.record#Usage'), { method: 'facade.L.record#Usage', description: '', writes: true, inputs: [], loopOnly: true })
+  assert.equal(built.find((m) => m.method === 'facade.A.get#One')!.loopOnly, undefined)
+  assert.equal(isWriteMethod('facade.AgentReadFacadeServices.get#RunTriageFacts'), true)
+})

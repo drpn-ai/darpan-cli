@@ -95,6 +95,24 @@ test('treeChanges carries a node\'s owner, so handing rows to another check is a
   assert.equal(treeChanges([handed], [handed]).unchanged, 1)
 })
 
+test('treeChanges sends carry and the finding fields, so a held cause or a fix owner set in the tree is saved (DAR-BE-427, DAR-BE-448)', () => {
+  const held = { ...node9, outcome: 'EXPECTED', carry: 'Y', fixedWhen: 'Shopify shows it fulfilled', fixWhere: 'SHOPIFY', fixOwner: 'Ops', headline: 'On its way' }
+  const c = treeChanges([{ ...node9, outcome: 'EXPECTED' }], [held])
+  assert.deepEqual(c.changed, [{ key: '9', fields: {
+    carry: { from: null, to: 'Y' }, fixedWhen: { from: null, to: 'Shopify shows it fulfilled' }, fixWhere: { from: null, to: 'SHOPIFY' },
+    fixOwner: { from: null, to: 'Ops' }, headline: { from: null, to: 'On its way' } } }])
+  assert.equal(treeChanges([held], [held]).unchanged, 1)
+})
+
+test('treeChanges sends outcome FIX as blank, the fix-owed outcome save#RunConclusions takes (DAR-BE-513)', () => {
+  const owed = { ...node9, outcome: 'FIX' }
+  const c = treeChanges([], [owed])
+  assert.equal(c.added.length, 1)
+  assert.equal(c.added[0].outcome, null)
+  assert.equal(treeChanges([{ ...node9, outcome: null }], [owed]).unchanged, 1)
+  assert.equal(treeChanges([{ ...node9, outcome: 'EXPECTED' }], [owed]).changed[0].fields.outcome.to, null)
+})
+
 test('conclusions code makes a tenant code by label', async () => {
   const r = await go(['conclusions', 'code', '--label', 'Backordered at the store'], { [NEW_CODE]: () => ({ ok: true, conclusionEnumId: 'CONC_9' }) })
   assert.equal(r.exitCode, 0, r.stderr)

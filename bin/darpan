@@ -529,7 +529,8 @@ Data and actions (sign in once with 'darpan login'; these run through Node 22.18
   darpan runs | run start|status|wait | result | audits | audit | report | findings | month export
   darpan conclusions show|save|code | automation sync
   darpan lookup <id> | query run | config restore
-  darpan cause add|expect|propose | change list|show|apply|reject|revert
+  darpan cause add|expect|propose | change list|show|propose|apply|reject|revert
+  darpan triage facts|sort | kb search|show | conclusions history | usage record
   darpan mcp                            Serve all of these as MCP tools (claude mcp add darpan -- darpan mcp)
   darpan guide                          How to use them well: the usual path, limits, roles
   darpan <command> --help               One command's flags (also: darpan help <command>)
@@ -585,7 +586,7 @@ run_agent() {
 # The words the Node CLI answers.
 is_agent_cmd() {
   case "$1" in
-    login|logout|whoami|tenants|tenant|api|call|systems|describe|runs|run|result|audits|audit|report|findings|conclusions|automation|month|query|config|cause|change|lookup|mcp|guide) return 0 ;;
+    login|logout|whoami|tenants|tenant|api|call|systems|describe|runs|run|result|audits|audit|report|findings|conclusions|automation|month|query|config|cause|change|lookup|triage|kb|usage|mcp|guide) return 0 ;;
   esac
   return 1
 }
