@@ -557,6 +557,17 @@
     "inputs": []
   },
   {
+    "method": "facade.SourceValueLabelFacadeServices.list#SourceValueLabels",
+    "description": "The active tenant's source value labels, optionally of one type (RETURN_CHANNEL), by type then value.",
+    "writes": false,
+    "inputs": [
+      {
+        "name": "valueTypeId",
+        "required": false
+      }
+    ]
+  },
+  {
     "method": "facade.SyncPulseFacadeServices.get#RunPulseFlags",
     "description": "The records of one daily-check run that the sync pulse had already flagged past allowance before the run started and that were still open then: recordKey to the ISO time the pulse first flagged it. syncPairId is the run's sync pair; null with no flags when the run's check has no pair.",
     "writes": false,
@@ -2085,6 +2096,17 @@
       {
         "name": "isActive",
         "required": false
+      }
+    ]
+  },
+  {
+    "method": "facade.SourceValueLabelFacadeServices.save#SourceValueLabels",
+    "description": "Set the active tenant's words for source values: each entry's description replaces the stored one; a blank description removes the label, so the value shows as itself again.",
+    "writes": true,
+    "inputs": [
+      {
+        "name": "labels",
+        "required": true
       }
     ]
   },
