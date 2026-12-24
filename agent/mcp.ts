@@ -17,7 +17,7 @@ const EXCLUDED = new Set(['login', 'logout', 'tenant use'])
 export const READ_ONLY = new Set(['whoami', 'tenants', 'api', 'systems', 'describe', 'runs', 'run status', 'run wait', 'result',
   'audits', 'report', 'findings list', 'findings show', 'findings by-order', 'audit progress', 'audit settings',
   'audit extracts', 'conclusions show', 'month export', 'query run', 'change list', 'change show', 'findings lookalikes', 'lookup',
-  'conclusions history', 'kb search', 'kb show'])
+  'conclusions history', 'kb search', 'kb show', 'triage sorts'])
 /** Adds or acts without overwriting or removing anything: starts a run, re-checks a finding, adds a cause code. */
 export const ADDITIVE = new Set(['run start', 'findings recheck', 'conclusions code', 'cause add', 'cause expect', 'cause propose', 'change plan',
   'triage facts', 'triage sort', 'change propose', 'usage record'])

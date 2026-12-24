@@ -1724,6 +1724,40 @@ const triageFacts: Command = {
   },
 }
 
+// DAR-BE-533: what the in-run triage made of a result's Unexplained rows, read back. Only an EXISTING_CAUSE sort with conditions
+// becomes a proposal, so this is where every other conclusion (a new cause, an unknown) is read. Reads only.
+const TRIAGE_SORTS = ['EXISTING_CAUSE', 'NEW_CAUSE', 'NEEDS_CODE', 'UNKNOWN', 'NOT_SORTED']
+
+const triageSorts: Command = {
+  name: 'triage sorts',
+  summary: 'triage sorts <runResultId> [--sort S] [--max N]   what the run triage made of each Unexplained row, and why',
+  description:
+    'What the run triage made of a run result\'s Unexplained rows: each row\'s sort (EXISTING_CAUSE, NEW_CAUSE, NEEDS_CODE, UNKNOWN, or none yet), the cause code, the reason, how many conditions it gave, the proposal it left, which triage sorted it and when, with counts by sort over the whole result. Only an EXISTING_CAUSE sort with conditions becomes a proposal, so a run with no proposals is read here. --sort keeps one sort (NOT_SORTED: rows no triage has sorted yet); --max caps the rows (default 200, at most 1000; counts are never cut). Reads only. Needs editor or admin.',
+  input: {
+    type: 'object',
+    properties: {
+      runResultId: { type: 'string', description: 'The run result whose sorts to read' },
+      sort: { type: 'string', description: 'Only this sort: EXISTING_CAUSE, NEW_CAUSE, NEEDS_CODE, UNKNOWN or NOT_SORTED' },
+      max: { type: 'integer', description: 'Most rows answered (default 200, at most 1000)' },
+    },
+    required: ['runResultId'],
+  },
+  tenant: 'required',
+  positional: ['runResultId'],
+  async run(ctx, args) {
+    const runResultId = required(args, 'runResultId', 'triage sorts', 'example: darpan triage sorts RR_100 --sort NEW_CAUSE')
+    const params: Row = { runResultId }
+    if (args.sort !== undefined) {
+      const sort = String(args.sort).trim().toUpperCase()
+      if (!TRIAGE_SORTS.includes(sort)) throw usageError(`--sort must be one of ${TRIAGE_SORTS.join(', ')}.`, 'example: darpan triage sorts RR_100 --sort UNKNOWN')
+      params.sort = sort
+    }
+    if (args.max !== undefined) params.maxRows = positiveInt(args, 'max')
+    const { ok: _ok, messages: _messages, errors: _errors, ...rest } = await ctx.session.call<Row>(`${AGENT_READ}.get#RunTriageSorts`, params)
+    return rest
+  },
+}
+
 const triageSort: Command = {
   name: 'triage sort',
   summary: 'triage sort <runResultId> --sorts <json> --claimed <json> [--yes]   record a triage\'s sorts',
@@ -1872,7 +1906,7 @@ export const COMMANDS: Command[] = [
   conclusionsShow, conclusionsSave, conclusionsCode, automationSync, configRestore,
   lookup, causeAdd, causeExpect, causePropose, changeList, changeShow, changePlan, changeApply, changeReject, changeRevert, findingsLookalikes,
   queryRun,
-  triageFacts, triageSort, changePropose, kbSearch, kbShow, conclusionsHistory, usageRecord,
+  triageFacts, triageSorts, triageSort, changePropose, kbSearch, kbShow, conclusionsHistory, usageRecord,
 ]
 
 /** Longest command name that prefixes the positional words; the rest are its positionals. */

@@ -24,27 +24,34 @@ DARPAN_CLI_VERSION="0.1.0-dev"
 #
 # Pinning policy for reproducible installs:
 #   - The drpn-ai product repos are pinned to the release set production runs
-#     (darpan-docker-config docker/prod/Dockerfile; Darpan 3.0.3 + UI 4.0.3).
-#   - moqui-framework stays on upstream `master` (Moqui 4). Production builds the
-#     drpn-ai fork, whose one extra commit fixes a login deadlock seen only on
-#     MySQL; the local stack runs H2.
+#     (darpan-docker-config docker/prod/Dockerfile at tag v3.19.0; Darpan 3.19.0
+#     + UI 4.14.0). darpan builds against moqui-jexl and moqui-rules, so they
+#     come first.
+#   - moqui-framework is the drpn-ai fork's `master`, as production builds it:
+#     upstream Moqui 4 plus Darpan's fixes, among them the 2 GB Groovy compile
+#     worker (DRP-190) without which :framework:compileGroovy runs out of heap.
 #   - moqui-sftp is pinned to v1.0.3, as production is.
 # Override any ref with DARPAN_REF_<NAME-UPPERCASED-WITH-UNDERSCORES>, e.g.
 #   DARPAN_REF_DARPAN=main           # track the release branch instead of a tag
 #   DARPAN_REF_DARPAN_UI=v4.0.2      # pin an older UI release
 # --------------------------------------------------------------------------
-REPO_MANIFEST='backend|darpan-backend|https://github.com/moqui/moqui-framework.git|master
+REPO_MANIFEST='backend|darpan-backend|https://github.com/drpn-ai/moqui-framework.git|master
 component|moqui-sftp|https://github.com/moqui/moqui-sftp.git|v1.0.3
-component|darpan|https://github.com/drpn-ai/darpan.git|v3.0.3
-component|shopify-darpan|https://github.com/drpn-ai/shopify-darpan.git|v0.9.1
-component|netsuite-darpan|https://github.com/drpn-ai/netsuite-darpan.git|v0.5.1
-component|darpan-hotwax|https://github.com/drpn-ai/darpan-hotwax.git|v1.0.1
-component|moqui-gql|https://github.com/drpn-ai/moqui-gql.git|v1.0.0
-ui|darpan-ui|https://github.com/drpn-ai/darpan-ui.git|v4.0.3'
+component|moqui-jexl|https://github.com/drpn-ai/moqui-jexl.git|v0.2.5
+component|moqui-rules|https://github.com/drpn-ai/moqui-rules.git|v0.2.3
+component|darpan|https://github.com/drpn-ai/darpan.git|v3.19.0
+component|shopify-darpan|https://github.com/drpn-ai/shopify-darpan.git|v0.20.2
+component|netsuite-darpan|https://github.com/drpn-ai/netsuite-darpan.git|v0.15.1
+component|darpan-hotwax|https://github.com/drpn-ai/darpan-hotwax.git|v1.10.4
+component|database-darpan|https://github.com/drpn-ai/database-darpan.git|v0.5.0
+component|moqui-gql|https://github.com/drpn-ai/moqui-gql.git|v1.2.0
+component|darpan-agent|https://github.com/drpn-ai/darpan-agent.git|v0.11.0
+ui|darpan-ui|https://github.com/drpn-ai/darpan-ui.git|v4.14.0'
 
 REQUIRED_JDK_MAJOR=21
 REQUIRED_NODE_MAJOR=20
-BACKEND_PORT="${DARPAN_BACKEND_PORT:-8080}"
+# Not an override: Moqui starts on 8080 and the UI proxies to it. The load guard reads this port too.
+BACKEND_PORT=8080
 FRONTEND_PORT="${DARPAN_FRONTEND_PORT:-5173}"
 LOADED_SENTINEL=".darpan-cli-loaded"
 
@@ -167,11 +174,14 @@ export_jvm_flags() {
 --add-opens=java.base/java.util=ALL-UNNAMED \
 --add-opens=java.base/java.util.concurrent=ALL-UNNAMED \
 --add-opens=java.base/java.util.concurrent.atomic=ALL-UNNAMED \
+--add-opens=java.base/jdk.internal.ref=ALL-UNNAMED \
 --add-opens=java.base/sun.nio.ch=ALL-UNNAMED \
 --add-opens=java.base/sun.nio.cs=ALL-UNNAMED \
 --add-opens=java.base/sun.security.action=ALL-UNNAMED \
 --add-opens=java.base/sun.util.calendar=ALL-UNNAMED \
 --add-opens=java.security.jgss/sun.security.krb5=ALL-UNNAMED \
+-Dio.netty.tryReflectionSetAccessible=true \
+-Dio.netty.allocator.type=pooled \
 -XX:+EnableDynamicAgentLoading \
 --enable-native-access=ALL-UNNAMED"
   export JAVA_TOOL_OPTIONS
@@ -247,6 +257,11 @@ sync_repo() {
   # remote's default branch happens to be: the manifest exists so an install can
   # be pinned, and silently substituting main defeats that with no output at all.
   ref_hint="set DARPAN_REF_$(printf '%s' "$name" | tr 'a-z-' 'A-Z_') to override it"
+  # The drpn-ai repos are private: someone outside the org is refused here, and
+  # must not see "ref not found" or a password prompt (GIT_TERMINAL_PROMPT=0;
+  # a stored credential helper still answers for team members).
+  GIT_TERMINAL_PROMPT=0 git ls-remote "$url" HEAD >/dev/null 2>&1 \
+    || die "$name: cannot read $url. The local stack is for the Darpan team: its repos are private. Sign in to GitHub with an account in the drpn-ai organization (gh auth login), or ask the Darpan team for access."
   if [ -d "$dest/.git" ]; then
     step "$name: updating ($ref)"
     git -C "$dest" fetch --quiet origin "$ref" 2>/dev/null || git -C "$dest" fetch --quiet origin
@@ -513,7 +528,7 @@ cmd_help() {
   cat >&2 <<EOF
 darpan — bootstrap and run a local Darpan development stack, and read your tenant's data
 
-Usage:
+Local stack (Darpan team only: needs read access to the private drpn-ai repos):
   darpan up [--dir <path>] [--reload]   Clone/update repos, load data, start the stack
   darpan bootstrap [--dir <path>]       Set up the workspace without starting (up --no-start)
   darpan start [--dir <path>]           Start an already-set-up stack
@@ -545,7 +560,6 @@ Environment:
   DARPAN_JAVA_HOME       Path to a JDK 21 to use
   DARPAN_SKIP_JDK_CHECK  Set to 1 to bypass the JDK 21 check (not recommended)
   DARPAN_HOME            Default workspace directory
-  DARPAN_BACKEND_PORT    Backend port (default 8080)
   DARPAN_FRONTEND_PORT   Frontend port (default 5173)
   DARPAN_REF_<NAME>      Override a repo's branch/tag, e.g. DARPAN_REF_DARPAN=2.0.0
   DARPAN_CONFIG_DIR      Where darpan login keeps its sign-in (default ~/.config/darpan)

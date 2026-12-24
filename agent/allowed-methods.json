@@ -596,6 +596,23 @@
     "inputs": []
   },
   {
+    "method": "facade.JobPulseFacadeServices.get#JobPulse",
+    "description": "One job pulse of the active tenant with today's checks (tenant time zone), newest first. Always returns the HotWax connections and chat spaces the pulse form picks from; with no jobPulseId that is all it returns.",
+    "writes": false,
+    "inputs": [
+      {
+        "name": "jobPulseId",
+        "required": false
+      }
+    ]
+  },
+  {
+    "method": "facade.JobPulseFacadeServices.list#JobPulses",
+    "description": "List the active tenant's job pulses, by job name, with each one's last check and open episode.",
+    "writes": false,
+    "inputs": []
+  },
+  {
     "method": "facade.ReconciliationFacadeServices.cancel#ReconciliationRun",
     "description": "Ask a running reconciliation to stop. Tenant-gated. Cancellation is cooperative: this records the request and the run ends itself AUT_STAT_CANCELLED at its next checkpoint (a stage boundary, or an extract progress tick during a long paged extract), so the run may still report RUNNING for a few seconds after this returns.",
     "writes": true,
@@ -875,6 +892,10 @@
       },
       {
         "name": "includeArchived",
+        "required": false
+      },
+      {
+        "name": "excludeAuditCheckRuns",
         "required": false
       }
     ]
@@ -1471,6 +1492,14 @@
         "required": false
       },
       {
+        "name": "emailTemplate",
+        "required": false
+      },
+      {
+        "name": "emailGroupBy",
+        "required": false
+      },
+      {
         "name": "chatSpaceId",
         "required": false
       },
@@ -1674,7 +1703,7 @@
   },
   {
     "method": "facade.AuditFacadeServices.save#AuditSettings",
-    "description": "Changes an audit's name, statements (text, on/off, priority, hints), reasons' priorities and its daily schedule, which is the audit's own and is written to the automation of every check it runs (DAR-BE-199). A check whose run has no automation gets one, on that schedule, when the schedule is saved. Answers the settings as saved.",
+    "description": "Changes an audit's name, statements (text, short name, on/off, priority, hints), reasons' priorities and its daily schedule, which is the audit's own and is written to the automation of every check it runs (DAR-BE-199). A check whose run has no automation gets one, on that schedule, when the schedule is saved. Answers the settings as saved.",
     "writes": true,
     "inputs": [
       {
@@ -2262,6 +2291,10 @@
         "required": false
       },
       {
+        "name": "notification",
+        "required": false
+      },
+      {
         "name": "file1SystemEnumId",
         "required": true
       },
@@ -2652,6 +2685,10 @@
       },
       {
         "name": "relativeWindowCount",
+        "required": false
+      },
+      {
+        "name": "windowOffsetDays",
         "required": false
       },
       {
@@ -3167,6 +3204,10 @@
         "required": false
       },
       {
+        "name": "notification",
+        "required": false
+      },
+      {
         "name": "rules",
         "required": false
       },
@@ -3182,7 +3223,7 @@
   },
   {
     "method": "facade.ReconciliationFacadeServices.save#SavedRunName",
-    "description": "Rename one tenant-scoped saved run without changing its source or rule configuration.",
+    "description": "Rename one tenant-scoped saved run, or its base comparison (rule 0), without changing its source or rule configuration.",
     "writes": true,
     "inputs": [
       {
@@ -3192,6 +3233,10 @@
       {
         "name": "runName",
         "required": true
+      },
+      {
+        "name": "baseRuleName",
+        "required": false
       }
     ]
   },
@@ -3365,6 +3410,72 @@
     ]
   },
   {
+    "method": "facade.JobPulseFacadeServices.delete#JobPulse",
+    "description": "Delete a job pulse with its checks.",
+    "writes": true,
+    "inputs": [
+      {
+        "name": "jobPulseId",
+        "required": true
+      }
+    ]
+  },
+  {
+    "method": "facade.JobPulseFacadeServices.save#JobPulse",
+    "description": "Create or update one job pulse of the active tenant. The job name is letters, digits, _ . - only; active hours are both HH:mm (tenant time zone) or both blank (all day); alerts need a chat space, the alerts room, or both. A blank chatSpaceId is no chat space (stored null). Changing the job, the text or the connection starts the pulse over: its open episode ends without a post and the next check judges afresh. isActive keeps the stored value when omitted; a new pulse is active.",
+    "writes": true,
+    "inputs": [
+      {
+        "name": "jobPulseId",
+        "required": false
+      },
+      {
+        "name": "sourceConfigId",
+        "required": false
+      },
+      {
+        "name": "jobName",
+        "required": false
+      },
+      {
+        "name": "messageMatch",
+        "required": false
+      },
+      {
+        "name": "runCount",
+        "required": false
+      },
+      {
+        "name": "checkEveryMinutes",
+        "required": false
+      },
+      {
+        "name": "alertEveryMinutes",
+        "required": false
+      },
+      {
+        "name": "activeFrom",
+        "required": false
+      },
+      {
+        "name": "activeThru",
+        "required": false
+      },
+      {
+        "name": "chatSpaceId",
+        "required": false
+      },
+      {
+        "name": "alertsRoom",
+        "required": false
+      },
+      {
+        "name": "isActive",
+        "required": false
+      }
+    ]
+  },
+  {
     "method": "facade.TenantConfigFacadeServices.preview#TenantConfigRestore",
     "description": "What restoring one of the active tenant's config versions would do, writing nothing. What the version holds is put back; a statement added since is switched off and a check link added since removed; runs added since are kept. Pass planHash to restore#TenantConfigVersion to apply exactly this.",
     "writes": false,
@@ -3490,7 +3601,7 @@
   },
   {
     "method": "facade.AgentReadFacadeServices.get#RunTriageFacts",
-    "description": "DAR-BE-510. The facts a run's triage reads, and the claim on its rows: the run result's Unexplained rows not yet triaged with the same data (at most maxRows, each with its view and ages), the run's tree with every node's outcome, carry, fix, both sides' conditions and the config version that last changed it (why), the tenant's causes, look-alikes and knowledge. The rows answered are claimed for the caller (the same claim the backend's own triage makes), so a second call for the same run answers none; with peek true nothing is claimed or written. It lives with the reads but writes: unless peek, it claims the rows it answers. The ACTIVE tenant only (no tenant id is taken); a normal call writes a claim and a peek writes nothing, but a viewer is refused either way. Another tenant's result reads as not found.",
+    "description": "DAR-BE-510. The facts a run's triage reads, and the claim on its rows: the run result's Unexplained rows not yet triaged with the same data (at most maxRows, each with its view and ages), the run's tree with every node's outcome, carry, fix, both sides' conditions and the config version that last changed it (why), the tenant's causes, look-alikes and knowledge. The rows answered are claimed for the caller (the same claim the backend's own triage makes), so a second call for the same run answers none; with peek true nothing is claimed or written. It reads the run's result document twice (700 MB on the largest runs), so it may take longer than a request's 60 s, and gives up before its caller does (180 s): the claim is then given back. It lives with the reads but writes: unless peek, it claims the rows it answers. The ACTIVE tenant only (no tenant id is taken); a normal call writes a claim and a peek writes nothing, but a viewer is refused either way. Another tenant's result reads as not found.",
     "writes": true,
     "inputs": [
       {
@@ -3507,6 +3618,25 @@
       },
       {
         "name": "peek",
+        "required": false
+      }
+    ]
+  },
+  {
+    "method": "facade.AgentReadFacadeServices.get#RunTriageSorts",
+    "description": "DAR-BE-533. What the in-run triage made of a run result's Unexplained rows, read back: each row with its bucket and its sort (EXISTING_CAUSE, NEW_CAUSE, NEEDS_CODE, UNKNOWN, or none yet), the cause code, the reason, how many conditions it gave, the proposal it left, which triage sorted it (BACKEND or LOOPS) and when. counts and total cover every row; rows are only those of the sort asked for, at most maxRows. Only an EXISTING_CAUSE sort with conditions becomes a proposal, so this is where every other conclusion is read. Reads only. The ACTIVE tenant only; editors and admins, as proposals are. Another tenant's result reads as not found. Never the row's data hash (DRP-222).",
+    "writes": false,
+    "inputs": [
+      {
+        "name": "runResultId",
+        "required": true
+      },
+      {
+        "name": "sort",
+        "required": false
+      },
+      {
+        "name": "maxRows",
         "required": false
       }
     ]

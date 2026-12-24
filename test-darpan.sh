@@ -120,6 +120,21 @@ rc=$(run_sync "$TMPROOT/good" v1-typo pkg)
 if [ "$rc" != "0" ]; then ok "sync_repo fails when UPDATING to a ref that does not exist"
 else bad "sync_repo fails when UPDATING to a ref that does not exist" "returned 0"; fi
 
+out=$(DEST="$TMPROOT/bad2" URL="$ORIGIN" REF=v1-typo NAME=pkg \
+  with_cli 'sync_repo "$DEST" "$URL" "$REF" "$NAME"' 2>&1 || true)
+contains "  a missing ref still says the ref was not found" "$out" "ref 'v1-typo' not found"
+
+# The drpn-ai repos are private (2026-12-18): someone outside the org gets
+# refused, and must hear that the local stack is the team's, not "ref not found".
+out=$(DEST="$TMPROOT/noaccess" URL="$TMPROOT/no-such-repo" REF=v1 NAME=pkg \
+  with_cli 'sync_repo "$DEST" "$URL" "$REF" "$NAME"; echo "rc=$?"' 2>&1 || true)
+case "$out" in *"rc=0"*) bad "sync_repo fails when the repo cannot be read" "returned 0" ;;
+  *) ok "sync_repo fails when the repo cannot be read" ;; esac
+contains "  and says the local stack is for the Darpan team" "$out" "for the Darpan team"
+contains "  and names the repo it could not read" "$out" "$TMPROOT/no-such-repo"
+if [ -e "$TMPROOT/noaccess" ]; then bad "  and leaves no directory behind" "found $TMPROOT/noaccess"
+else ok "  and leaves no directory behind"; fi
+
 echo "== doctor =="
 
 out=$(PATH=/nonexistent DARPAN_SKIP_JDK_CHECK=1 /bin/sh "$CLI" doctor 2>&1 || true)
@@ -127,23 +142,23 @@ contains "doctor counts every failed check, not just the last" "$out" "4 check(s
 
 echo "== up: load guard =="
 
-PORT=57391
-python3 -c "
-import socket, time, sys
-s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-s.bind(('127.0.0.1', $PORT)); s.listen(1)
-sys.stderr.write('listening\n'); sys.stderr.flush()
-time.sleep(30)
-" 2>/dev/null &
+# Fake lsof: only 8080 has a listener, and it is this test's own sleep, so a real
+# backend on 8080 is never read or killed. Fake git: a guard that fails to refuse
+# stops at the first clone instead of downloading the repos.
+sleep 30 &
 LISTENER=$!
-sleep 1
+STUBS="$TMPROOT/stubs"; mkdir -p "$STUBS"
+printf '#!/bin/sh\ncase "$*" in *TCP:8080*) echo %s ;; esac\n' "$LISTENER" > "$STUBS/lsof"
+printf '#!/bin/sh\n: > "%s/git-called"\nexit 1\n' "$STUBS" > "$STUBS/git"
+chmod +x "$STUBS/lsof" "$STUBS/git"
 
 WS="$TMPROOT/ws"
-out=$(DARPAN_BACKEND_PORT=$PORT DARPAN_SKIP_JDK_CHECK=1 \
+# The backend always starts on 8080, so no setting may point the guard elsewhere (DRP-251).
+out=$(PATH="$STUBS:$PATH" DARPAN_BACKEND_PORT=57391 DARPAN_SKIP_JDK_CHECK=1 \
       /bin/sh "$CLI" up --dir "$WS" 2>&1 || true)
-contains "up refuses to load while a backend holds the port" "$out" "loads need the DB unlocked"
-if [ -d "$WS/darpan-backend/.git" ]; then
-  bad "  and refuses before cloning anything" "cloned darpan-backend anyway"
+contains "up refuses to load while a backend holds 8080, whatever DARPAN_BACKEND_PORT says" "$out" "loads need the DB unlocked"
+if [ -e "$STUBS/git-called" ]; then
+  bad "  and refuses before cloning anything" "git was called"
 else
   ok "  and refuses before cloning anything"
 fi

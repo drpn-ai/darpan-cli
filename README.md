@@ -1,6 +1,6 @@
 # darpan-cli
 
-One `darpan` command, designed for distribution via Homebrew. A POSIX-shell launcher bootstraps and runs a local Darpan development stack; the data and action commands (sign in, runs, audit findings, fresh queries, scripts, MCP) run in Node from `agent/`. It generalizes the workspace `dev-stack.sh` into a portable command that clones the repos, loads setup data, and starts the backend + UI with the JDK 21 runtime flags Moqui 4 / Spark 4 require.
+One `darpan` command, designed for distribution via Homebrew. A POSIX-shell launcher bootstraps and runs a local Darpan development stack; the data and action commands (sign in, runs, audit findings, fresh queries, scripts, MCP) run in Node from `agent/`. It generalizes the workspace `dev-stack.sh` into a portable command that clones the repos, loads setup data, and starts the backend + UI with the JDK 21 runtime flags Moqui 4 / Spark 4 require. The local stack is for the Darpan team: its drpn-ai repos are private (since 2026-12-18), so `up`, `bootstrap` and `update` need a GitHub sign-in with access to drpn-ai and stop with that message otherwise. The data and action commands need no GitHub access.
 
 ## Status
 
@@ -138,13 +138,12 @@ sh scripts/package.sh 0.1.0   # writes dist/darpan-0.1.0.tar.gz and prints the s
 
 ## Validation status
 
-- **Bootstrap pipeline verified end-to-end** (`darpan bootstrap --dir /tmp/...`): clone framework → `getRuntime` (real runtime download) → clone components + UI → `./gradlew load` (BUILD SUCCESSFUL, H2 DB populated) → `npm install`. Confirms public repos clone without auth, JDK 21 + `JAVA_TOOL_OPTIONS` are applied, and `load` (`types=all`) loads the Darpan custom seed types.
+- **Bootstrap pipeline verified end-to-end** (`darpan bootstrap --dir /tmp/...`): clone framework → `getRuntime` (real runtime download) → clone components + UI → `./gradlew load` (BUILD SUCCESSFUL, H2 DB populated) → `npm install`. Confirms the repos clone with a drpn-ai GitHub sign-in, JDK 21 + `JAVA_TOOL_OPTIONS` are applied, and `load` (`types=all`) loads the Darpan custom seed types.
+- **`darpan start` verified** (0.10.0, the Darpan 3.19.0 set on a fresh workspace): backend and UI up, sign-in through the UI works, and stopping it leaves nothing on 8080 or 5173.
 - `doctor` / `help` / `version` / arg-dispatch exercised; JDK-21 resolution validated against a wrong JDK 11.
 
 ## Known gaps
 
-- The dual-process `darpan start` (foreground supervision of `gradlew run` + Vite) has not been run via the CLI because the Moqui backend binds `:8080` from its conf and would collide with an already-running local stack. The supervision logic itself is lifted verbatim from the proven `dev-stack.sh`.
-- Manifest refs default to `main`/`master` until coordinated release tags are chosen.
 - The formula installs no dependencies; Node 22.18+, JDK 21 and `git` are the local stack's to bring (`darpan doctor` says how). If JDK 21 comes from Homebrew's keg-only `openjdk@21`, the CLI resolves it via `brew --prefix openjdk@21` / `/usr/libexec/java_home` (validating the actual major version). Worth a check on a machine where JDK 21 exists only via Homebrew.
 
 ## Tests

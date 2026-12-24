@@ -44,6 +44,22 @@ test('triage facts sends runResultId and maxRows and answers the facts', async (
   assert.equal(bad.requests.length, 0)
 })
 
+test('triage sorts reads a result\'s sorts back, filtered by --sort and capped by --max, and is read-only', async () => {
+  const SORTS = `${READ}.get#RunTriageSorts`
+  const answer = { ok: true, sorts: { total: 2, counts: { NEW_CAUSE: 1, NOT_SORTED: 1 }, rows: [{ recordKey: 'K1', sort: 'NEW_CAUSE', reason: 'r' }] } }
+  const r = await go(['triage', 'sorts', 'RR_1', '--sort', 'new_cause', '--max', '50'], { [SORTS]: () => answer })
+  assert.equal(r.exitCode, 0, r.stderr)
+  assert.deepEqual(r.requests[0]!.params, { runResultId: 'RR_1', sort: 'NEW_CAUSE', maxRows: 50 })
+  assert.equal(JSON.parse(r.stdout).sorts.rows[0].reason, 'r')
+  const bare = await go(['triage', 'sorts', 'RR_1'], { [SORTS]: () => answer })
+  assert.deepEqual(bare.requests[0]!.params, { runResultId: 'RR_1' })
+  const bad = await go(['triage', 'sorts', 'RR_1', '--sort', 'maybe'], { [SORTS]: () => answer })
+  assert.equal(bad.exitCode, EXIT.usage)
+  assert.equal(bad.requests.length, 0)
+  assert.deepEqual(annotationsFor(COMMANDS.find((c) => c.name === 'triage sorts')!), { readOnlyHint: true })
+  assert.equal(loadAllowedMethods().find((m) => m.method === SORTS)?.writes, false)
+})
+
 test('triage sort previews without --yes and sends source LOOPS, sorts and claimed with it', async () => {
   const args = ['triage', 'sort', 'RR_1', '--sorts', JSON.stringify(sorts), '--claimed', '["K1","K2"]']
   const preview = await go(args, { [SORT]: () => ({ ok: true }) })
