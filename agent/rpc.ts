@@ -31,6 +31,16 @@ export class CliError extends Error {
   }
 }
 
+export const usageError = (message: string, next: string) => new CliError(message, EXIT.usage, next)
+
+/** A positive integer with no leading zero, or undefined when the flag is absent. */
+export function positiveInt(args: Record<string, unknown>, key: string): number | undefined {
+  if (args[key] === undefined) return undefined
+  const raw = String(args[key])
+  if (!/^[1-9][0-9]*$/.test(raw)) throw usageError(`--${key} must be a positive whole number (no leading zero).`, `example: --${key} 200`)
+  return Number(raw)
+}
+
 /** Seconds until a GraphQL cost bucket holding `available` points, refilling `restoreRate` a second, affords `cost`
  *  (DAR-CLI-010), plus one second of margin; 0 when it already does. Unreadable numbers wait 10 s; never more than 60. */
 export function throttleWaitSeconds(cost: unknown, available: unknown, restoreRate: unknown): number {

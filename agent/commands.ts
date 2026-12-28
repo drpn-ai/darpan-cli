@@ -5,7 +5,8 @@ import { readFileSync, realpathSync, statSync } from 'node:fs'
 import { sep } from 'node:path'
 import { hostname } from 'node:os'
 import { currentInstance, dropToken, saveConfig, type Config } from './config.ts'
-import { CliError, EXIT, LOGIN_HINT, createSession, stripControl, type FetchLike, type Session } from './rpc.ts'
+import { CliError, EXIT, LOGIN_HINT, createSession, positiveInt, stripControl, usageError, type FetchLike, type Session } from './rpc.ts'
+import { REPORT_PARTS, SCRIPT_HELP, buildRead, parseFrom } from './dataQuery.ts'
 import { PERIOD_RE, buildFindingsQuery, listFindings, monthExportQuery } from './gql.ts'
 
 export interface JsonSchemaObject {
@@ -43,6 +44,8 @@ export interface Command {
   positional?: string[]
   /** Input properties that name a local file path. The CLI accepts them; the MCP surface (Task 12) must omit them and expose only the inline forms. */
   cliOnly?: string[]
+  /** DAR-BE-570: the CLI refuses an unknown or repeated flag and a leftover word, instead of dropping it. */
+  strict?: boolean
   /** false: runs without a stored sign-in key (login, api). */
   auth?: boolean
   run(ctx: Ctx, args: Record<string, unknown>): Promise<unknown>
@@ -335,7 +338,6 @@ const RECON = 'facade.ReconciliationFacadeServices'
 type Row = Record<string, unknown>
 const asRows = (value: unknown): Row[] => (Array.isArray(value) ? (value as Row[]) : [])
 const text = (value: unknown): string | undefined => (value === undefined || value === null || value === '' ? undefined : String(value))
-const usageError = (message: string, next: string) => new CliError(message, EXIT.usage, next)
 
 /** A failure that must stop the command: not signed in, unreachable, throttled. Anything else can be reported per item. */
 const isHard = (error: unknown): boolean => !(error instanceof CliError) || [EXIT.unreachable, EXIT.unauthenticated, EXIT.throttled].includes(error.exitCode)
@@ -771,7 +773,7 @@ const CODE_RE = /^[A-Za-z0-9_-]+$/
 
 /**
  * The audit code and, when given, the other values held to their shape, all checked before any request. With no --audit,
- * the tenant's only audit, whatever its code (NEW_ERA_CAPS' is hotwax-to-shopify-audit); none or several is a usage error.
+ * the tenant's only audit, whatever its code (one tenant's is hotwax-to-shopify-audit); none or several is a usage error.
  */
 async function auditParams(ctx: Ctx, args: Record<string, unknown>, keys: { date?: boolean; period?: boolean; statement?: boolean; check?: boolean } = {}): Promise<Row> {
   const given = text(args.audit)
@@ -898,35 +900,82 @@ const findingsByOrder: Command = {
   },
 }
 
+const findingCount = (n: number): string => `${n} finding${n === 1 ? '' : 's'}`
+
+/**
+ * DAR-BE-502. What a re-check that has started came to: waits until none of its runs is queued or going, then names the findings
+ * that were not read again (they are neither closed nor refreshed, and the page shows them as before). Never a failure: the
+ * re-check itself did start, and an error here would read as a cue to start it again.
+ */
+async function recheckOutcome(ctx: Ctx, params: Row, timeout: number): Promise<Row> {
+  const sleep = ctx.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
+  for (let waited = 0; ; waited += POLL_SECONDS) {
+    let got: Row
+    try {
+      got = await ctx.session.call<Row>(`${AUDIT}.get#AuditRecheckProgress`, params)
+    } catch (error) {
+      if (!(error instanceof CliError)) throw error
+      return { note: `The re-check started, but its progress could not be read: ${error.message}` }
+    }
+    // A Darpan older than this command does not say whether the runs are over, so there is nothing to wait for.
+    if (typeof got.running !== 'boolean') return {}
+    const unread = Number(got.notChecked ?? 0)
+    const tally = { running: got.running, checked: got.checked, closed: got.closed }
+    if (!got.running) {
+      const ids = Array.isArray(got.notCheckedIds) ? got.notCheckedIds : []
+      return {
+        ...tally, notReadAgain: unread, notReadAgainIds: ids,
+        ...(unread ? { note: `${findingCount(unread)} ${unread === 1 ? 'was' : 'were'} not read again and stay${unread === 1 ? 's' : ''} as before: both systems' filters set the record aside, its read failed, or no run was sent for it.` } : {}),
+      }
+    }
+    if (waited >= timeout) return { ...tally, note: `The re-check is still going after ${waited} seconds: ${findingCount(unread)} not read yet.` }
+    log(ctx, `Re-check: ${got.checked ?? 0} read, ${unread} to go`)
+    await sleep(POLL_SECONDS * 1000)
+  }
+}
+
 const findingsRecheck: Command = {
   name: 'findings recheck',
   summary: 'findings recheck <id> | --audit <id> --period <p> [--statement <s>]  re-check one finding, or every open one',
   description:
-    'With a finding id: re-checks that finding\'s record now, as the audit page\'s Re-check does: its check runs for that record only, each system read by key, and the finding closes if the problem is gone or is refreshed with today\'s cause. With --audit and --period: re-checks every open finding of one statement (--statement) or of the whole audit, as "Re-check all" does — run it after applying a cause so its look-alikes move under it. Runs in the background; `findings show` / `report` have the outcome. Needs user, editor or admin; writes nothing to NetSuite, HotWax OMS or Shopify.',
+    'With a finding id: re-checks that finding\'s record now, as the audit page\'s Re-check does: its check runs for that record only, each system read by key, and the finding closes if the problem is gone or is refreshed with today\'s cause. With --audit and --period: re-checks every open finding of one statement (--statement) or of the whole audit, as "Re-check all" does — run it after applying a cause so its look-alikes move under it. Waits until its runs are over (900 seconds at most, --timeout to change it), then says how many findings were not read again and names them (notReadAgain, notReadAgainIds): those are neither closed nor refreshed. `findings show` / `report` have the rest. Needs user, editor or admin; writes nothing to NetSuite, HotWax OMS or Shopify.',
   input: {
     type: 'object',
     properties: {
       id: { type: 'string', description: 'Finding id, such as F-20790' },
-      audit: { type: 'string', description: 'The audit (re-check all), e.g. RAILS_MC' },
+      audit: { type: 'string', description: 'The audit (re-check all), e.g. ACME_MC' },
       period: { type: 'string', description: 'The report\'s period, e.g. 2026-11 (re-check all)' },
       statement: { type: 'string', description: 'One statement\'s code, e.g. R10 (re-check all); blank = the whole audit' },
+      timeout: { type: 'number', description: 'Seconds to wait for its runs; 0 looks once', default: 900 },
     },
   },
   tenant: 'required',
   positional: ['id'],
   async run(ctx, args) {
+    const timeout = args.timeout === undefined ? 900 : Number(args.timeout)
+    if (args.timeout === true || !Number.isFinite(timeout) || timeout < 0) throw usageError('--timeout is a number of seconds.', 'example: --timeout 900')
     if (args.audit !== undefined || args.period !== undefined) {
       const audit = text(args.audit), period = text(args.period)
-      if (!audit || !period || args.audit === true || args.period === true) throw usageError('findings recheck --audit needs --period too.', 'example: --audit RAILS_MC --period 2026-11 --statement R10')
+      if (!audit || !period || args.audit === true || args.period === true) throw usageError('findings recheck --audit needs --period too.', 'example: --audit ACME_MC --period 2026-11 --statement R10')
       const params: Row = { audit, period }
       const statement = text(args.statement)
       if (statement && args.statement !== true) params.statement = statement
-      const { ok: _ok, messages: _messages, errors: _errors, ...rest } = await ctx.session.call<Row>(`${AUDIT}.verify#AuditFindings`, params)
-      return { ...rest, next: `darpan report --audit ${audit}  (findings move as the runs finish)` }
+      const { ok: _ok, messages, errors: _errors, ...rest } = await ctx.session.call<Row>(`${AUDIT}.verify#AuditFindings`, params)
+      return {
+        ...rest,
+        ...(Array.isArray(messages) && messages.length ? { messages } : {}),
+        ...(rest.checkedSince === undefined ? {} : await recheckOutcome(ctx, { ...params, since: rest.checkedSince }, timeout)),
+        next: `darpan report --audit ${audit}  (findings move as the runs finish)`,
+      }
     }
     const id = findingId(args.id, 'findings recheck')
     const started = await ctx.session.call<Row>(`${AUDIT}.verify#AuditFinding`, { findingId: id })
-    return { findingId: id, submitted: started.submitted === true, next: `darpan findings show ${id}  (status.lastChecked moves when the re-check is done)` }
+    return {
+      findingId: id,
+      submitted: started.submitted === true,
+      ...(started.checkedSince === undefined ? {} : await recheckOutcome(ctx, { findingId: id, since: started.checkedSince }, timeout)),
+      next: `darpan findings show ${id}  (status.lastChecked moves when the re-check is done)`,
+    }
   },
 }
 
@@ -1019,14 +1068,6 @@ const QUERY_METHOD: Record<SystemKind['system'], { method: string; idParam: stri
   NetSuite: { method: 'facade.NetSuiteQueryFacadeServices.run#NsSuiteQlAgentQuery', idParam: 'nsAuthConfigId' },
   'HotWax OMS': { method: 'facade.HotWaxOmsFacadeServices.run#OmsGraphqlAgentQuery', idParam: 'omsRestSourceConfigId' },
   Shopify: { method: 'facade.ShopifyFacadeServices.run#ShopifyGraphqlAgentQuery', idParam: 'shopifyAuthConfigId' },
-}
-
-/** A positive integer with no leading zero, or undefined when the flag is absent. */
-function positiveInt(args: Record<string, unknown>, key: string): number | undefined {
-  if (args[key] === undefined) return undefined
-  const raw = String(args[key])
-  if (!/^[1-9][0-9]*$/.test(raw)) throw usageError(`--${key} must be a positive whole number (no leading zero).`, `example: --${key} 200`)
-  return Number(raw)
 }
 
 /** A whole number from 0 with no leading zero (0 itself is fine), or undefined when the flag is absent. */
@@ -1131,6 +1172,176 @@ const queryRun: Command = {
     const answer = await ctx.session.call<Row>(target.method, params)
     const { ok: _ok, messages: _messages, errors: _errors, ...rest } = answer
     return rest
+  },
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// DAR-BE-570: one-off reads of the data Darpan already holds. The server checks, limits and records every run.
+// ---------------------------------------------------------------------------------------------------------------
+const TENANT_SCRIPTS = 'facade.TenantScriptFacadeServices'
+const DATA_ROWS = 200
+const MAX_DATA_ROWS = 2_000
+const MAX_DATA_SCRIPT = 100_000
+const TOO_OLD = 'This Darpan server is too old for one-off runs.'
+const TOO_OLD_NEXT = 'ask for the instance to be updated, or read this data in the Darpan app'
+
+async function tenantScripts(ctx: Ctx, method: string, params: Row = {}): Promise<Row> {
+  try {
+    return await ctx.session.call<Row>(`${TENANT_SCRIPTS}.${method}`, params)
+  } catch (error) {
+    // an older instance also refuses at the CLI fence a method it does not list yet
+    if (error instanceof CliError && (isUnknownMethod(error) || /not available to the darpan cli/i.test(error.message))) {
+      throw new CliError(`${error.message} ${TOO_OLD}`, error.exitCode, TOO_OLD_NEXT)
+    }
+    // every run here sends a read, which only a server that cannot run one without a script answers with this
+    if (error instanceof CliError && /write a script, or choose a saved insight/i.test(error.message)) {
+      throw new CliError(TOO_OLD, error.exitCode, TOO_OLD_NEXT)
+    }
+    throw error
+  }
+}
+
+/** The answer held to limit rows a file and items of a data list: a server from before one-offs does not read maxRows. */
+function atMost(limit: number, answer: Row): Row {
+  const files = asRows(answer.files).map((file) => {
+    const rows = asRows(file.rows)
+    if (rows.length <= limit) return file
+    return { ...file, rowCount: Math.max(Number(file.rowCount) || 0, rows.length), rows: rows.slice(0, limit), truncated: true }
+  })
+  const list = asRows(answer.data)
+  if (list.length <= limit) return { ...answer, files }
+  return { ...answer, files, data: list.slice(0, limit), dataCount: Math.max(Number(answer.dataCount) || 0, list.length), dataTruncated: true }
+}
+
+interface DataSource {
+  from: string
+  name: string
+  /** null: Darpan keeps no field list for it; `darpan data <from>` reads the names from its records. */
+  fields: string[] | null
+  [extra: string]: unknown
+}
+
+async function dataSources(ctx: Ctx): Promise<DataSource[]> {
+  const catalog = await tenantScripts(ctx, 'get#TenantQueryCatalog')
+  const kept = asRows(catalog.datasets).map((d): DataSource => ({
+    from: `kept:${d.datasetId}`, name: `${d.system ?? 'Kept copy'}${d.idField ? `, keyed by ${d.idField}` : ''} (${d.datasetId})`, fields: (d.fields as string[] | null) ?? null,
+    records: d.recordCount, lastDaysField: d.windowField,
+  }))
+  const saved = asRows(catalog.savedRuns).map((r): DataSource => ({ from: `run:${r.savedRunId}`, name: String(r.runName ?? r.savedRunId), fields: null }))
+  const found = asRows(catalog.audits).flatMap((a): DataSource[] => {
+    const name = String(a.auditName ?? a.auditCode ?? a.auditId)
+    const report = (a.reportFields ?? {}) as Record<string, string[]>
+    return [
+      { from: `findings:${a.auditId}`, name: `${name}: findings`, fields: (a.fields as string[] | null) ?? null, lastDaysField: 'firstFoundDate', note: 'open findings only; --read with includeClosed: true adds closed ones' },
+      ...REPORT_PARTS.map((part): DataSource => ({ from: `report:${a.auditId}/${part}`, name: `${name}: latest report, ${part}`, fields: report[part] ?? null })),
+    ]
+  })
+  return [...kept, ...saved, ...found]
+}
+
+const data: Command = {
+  name: 'data',
+  summary: 'data [<from>]                           what Darpan already holds, and the fields of one source',
+  description:
+    'Lists the data Darpan already holds that `data query` can read: kept copies of system reads, saved run results, audit findings and audit reports, each with the from value to pass back and its fields. Give one from value to see its field names; where fields is null in the list, that asks Darpan to read them from the records, which needs edit access. No client system is called.',
+  input: { type: 'object', properties: { from: { type: 'string', description: 'A from value from the list, e.g. kept:DS_1' } } },
+  tenant: 'required',
+  positional: ['from'],
+  strict: true,
+  async run(ctx, args) {
+    const from = text(args.from)
+    if (from !== undefined) parseFrom(from)
+    const sources = await dataSources(ctx)
+    if (from === undefined) {
+      return {
+        sources: sources.map((s) => (s.fields === null ? { ...s, next: `run \`darpan data ${s.from}\` for its field names` } : s)),
+        next: 'pick a source, then run `darpan data query --from <from> --fields <a,b>`',
+      }
+    }
+    const source = sources.find((s) => s.from === from)
+    if (!source) throw usageError(`"${from}" is not data Darpan holds for this tenant.`, 'run `darpan data` and pass back one of its from values')
+    const next = `run \`darpan data query --from ${from} --fields <a,b>\``
+    if (source.fields !== null) return { ...source, next }
+    const read = parseFrom(from)
+    const got = await tenantScripts(ctx, 'get#TenantQuerySourceFields', { source: read.source, sourceId: read.datasetId ?? read.savedRunId })
+    return { ...source, fields: got.fields ?? [], recordsRead: got.recordsRead, next }
+  },
+}
+
+/** What to do about a run that answered an error; BUSY and THROTTLED are waits and are handled apart. */
+function dataRunNext(kind: string): string {
+  if (kind === 'REFUSED') return 'change the read as the message says; `darpan data` lists the sources and their fields'
+  if (kind === 'NOT_RECORDED') return 'run the same command again in a moment'
+  if (['MEMORY', 'INPUT', 'READ_TOO_LARGE', 'TIME', 'UNITS'].includes(kind)) return 'pick fewer --fields, or narrow the data with --where or --last-days'
+  return 'read the error, change the read or the script, and run it again'
+}
+
+const dataQuery: Command = {
+  name: 'data query',
+  summary: 'data query --from <from> --fields <a,b> [--where <conditions>] [--last-days N] [--limit N]   read data Darpan already holds',
+  description:
+    'Reads the data Darpan already holds (run `darpan data` for the from values and field names) and answers the rows now; no client system is called, so use `query run` to ask NetSuite, HotWax OMS or Shopify something fresh. Give --fields for rows, or --group-by and --measures for totals. A file answers 200 rows by default and at most 2,000 (--limit); rowCount still says how many there were. A full 20,000 row read fits at most 18 fields. Needs edit access; one person may make 60 runs an hour in a tenant, refused and failed ones included, and each run is recorded. --script shapes the answer. ' + SCRIPT_HELP,
+  input: {
+    type: 'object',
+    properties: {
+      from: { type: 'string', description: 'kept:<datasetId>, run:<savedRunId>, findings:<auditId> or report:<auditId>/<run|statements|findings>' },
+      fields: { type: 'string', description: 'Field names, comma separated' },
+      where: { type: 'string', description: '"<field> <operator> [value]" joined by ";". Operators: equals, not-equals, less, greater, less-equals, greater-equals, in, not-in, between, like, not-like, is-null, is-not-null; in, not-in and between take values split by commas. Write values without quotes (use --read for a value that really has them). like needs % and is case-sensitive' },
+      groupBy: { type: 'string', description: 'Fields to group by, comma separated' },
+      measures: { type: 'string', description: 'Totals, comma separated: count, sum:qty, min:f, max:total=biggest, avg:f' },
+      orderBy: { type: 'string', description: 'Fields to sort by, comma separated; lead with - for largest first. With --group-by or --measures, only the group-by fields and the measures\' names' },
+      lastDays: { type: 'integer', description: 'Only the last N days, on the source\'s own date (kept copies and findings)' },
+      limit: { type: 'integer', description: 'Rows a file to answer, default 200, at most 2,000' },
+      script: { type: 'string', description: 'A JEXL script over input.rows that shapes the answer; without one the rows come back as they are read' },
+      scriptFile: { type: 'string', description: 'A file holding the script (command line only)' },
+      read: { type: 'object', description: 'The whole read as JSON, {"inputs":[...]}, instead of every flag but --limit and --script or --script-file' },
+    },
+  },
+  tenant: 'required',
+  cliOnly: ['scriptFile'],
+  strict: true,
+  async run(ctx, args) {
+    const limit = positiveInt(args, 'limit') ?? DATA_ROWS
+    if (limit > MAX_DATA_ROWS) throw usageError(`--limit is at most ${MAX_DATA_ROWS.toLocaleString('en-US')}.`, 'narrow the data with --where, or total it with --group-by and --measures')
+    const script = textInput(ctx, 'script-file', 'script', { 'script-file': args.scriptFile, script: args.script }, MAX_DATA_SCRIPT, 'script')
+    let read = buildRead(args)
+    // A window names the source's own date; only a kept copy's differs from one dataset to the next.
+    const input = asRows(read.inputs)[0]
+    if (args.read === undefined && input?.window && input.source === 'dataset') {
+      const catalog = await tenantScripts(ctx, 'get#TenantQueryCatalog')
+      read = buildRead(args, text(asRows(catalog.datasets).find((d) => d.datasetId === input.datasetId)?.windowField))
+    }
+    const params: Row = { readSpecJson: JSON.stringify(read), maxRows: limit }
+    if (script !== undefined) params.scriptBody = script
+    const answer = atMost(limit, ((await tenantScripts(ctx, 'run#TenantQuery', params)).result ?? {}) as Row)
+
+    const error = answer.error as Row | null | undefined
+    if (error) {
+      const kind = String(error.kind ?? 'ERROR')
+      const message = String(error.message ?? 'Darpan could not run this.')
+      if (kind === 'BUSY' || kind === 'THROTTLED') {
+        const retryAfterSeconds = Number(error.retryAfterSeconds) || 30
+        throw new CliError(message, EXIT.throttled, `retry in ${retryAfterSeconds} seconds`, false, { code: text(error.code) ?? kind, retryAfterSeconds })
+      }
+      throw new CliError(message, EXIT.failed, dataRunNext(kind), false, { code: text(error.code) ?? kind, ...(text(error.field) ? { field: String(error.field) } : {}) })
+    }
+    // ok can be true beside a sentence saying why the answer is no good: a failure for the person.
+    if (text(answer.invalid)) throw new CliError(String(answer.invalid), EXIT.failed, 'leave out or change the field the message names, and run it again')
+    if (answer.ok !== true) throw new CliError('Darpan could not run this.', EXIT.failed, dataRunNext('ERROR'))
+
+    // Over MCP only the JSON is read, so what was empty or cut is said in it, and on stderr for the terminal.
+    // Every server that knows one-offs answers notes, empty ones too.
+    const notes = ((answer.notes ?? [TOO_OLD]) as unknown[]).map(String)
+    if (answer.nothing === true) notes.push('The run returned nothing; widen the read or change the script.')
+    for (const file of asRows(answer.files)) {
+      if (file.truncated) notes.push(`${file.name}: ${asRows(file.rows).length} of ${file.rowCount} rows shown; raise --limit (at most 2,000) or narrow the data with --where.`)
+    }
+    if (answer.dataTruncated) notes.push(`data: ${asRows(answer.data).length} of ${answer.dataCount} items shown; raise --limit (at most 2,000) or narrow the data with --where.`)
+    for (const note of notes) log(ctx, note)
+    const out: Row = { ...answer, notes, nothing: answer.nothing === true || undefined, dataTruncated: answer.dataTruncated === true || undefined }
+    const empty = (value: unknown) => value === undefined || value === null || value === '' || (typeof value === 'object' && Object.keys(value).length === 0)
+    const kept = ['summary', 'files', 'data', 'dataCount', 'dataTruncated', 'nothing', 'notes', 'logs', 'readText']
+    return Object.fromEntries(kept.filter((key) => !empty(out[key])).map((key) => [key, out[key]]))
   },
 }
 
@@ -1467,7 +1678,7 @@ const causeExpect: Command = {
   input: {
     type: 'object',
     properties: {
-      audit: { type: 'string', description: 'The audit\'s id, e.g. RAILS_MC' },
+      audit: { type: 'string', description: 'The audit\'s id, e.g. ACME_MC' },
       check: { type: 'string', description: 'The check\'s code (audit settings)' },
       codes: { type: 'string', description: 'Conclusion codes, comma-separated' },
       words: WORDS_PROP, finding: FINDING_PROP, reason: REASON_PROP,
@@ -1476,7 +1687,7 @@ const causeExpect: Command = {
   },
   tenant: 'required',
   async run(ctx, args) {
-    const auditId = required(args, 'audit', 'cause expect', 'example: --audit RAILS_MC')
+    const auditId = required(args, 'audit', 'cause expect', 'example: --audit ACME_MC')
     const checkCode = required(args, 'check', 'cause expect', 'see `darpan audit settings`')
     const codes = csv(args.codes)
     if (!codes.length) throw usageError('cause expect needs --codes.', 'example: --codes CONC_100486')
@@ -1905,7 +2116,7 @@ export const COMMANDS: Command[] = [
   auditProgress, auditSettings, auditExtracts,
   conclusionsShow, conclusionsSave, conclusionsCode, automationSync, configRestore,
   lookup, causeAdd, causeExpect, causePropose, changeList, changeShow, changePlan, changeApply, changeReject, changeRevert, findingsLookalikes,
-  queryRun,
+  queryRun, data, dataQuery,
   triageFacts, triageSorts, triageSort, changePropose, kbSearch, kbShow, conclusionsHistory, usageRecord,
 ]
 

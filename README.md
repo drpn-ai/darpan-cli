@@ -49,9 +49,9 @@ The same `darpan` command reads a tenant's data and starts runs, as you. It need
 
 ```bash
 brew tap drpn-ai/tap && brew trust --formula drpn-ai/tap/darpan && brew install darpan
-darpan login                         # a page opens in your browser: type the code your terminal shows
-claude mcp add darpan -- darpan mcp  # every command below becomes a tool in Claude Code
-darpan guide                         # the usual path, limits and roles
+darpan login                                      # a page opens in your browser: type the code your terminal shows
+claude mcp add --scope user darpan -- darpan mcp  # every command below becomes a tool in Claude Code
+darpan guide                                      # the usual path, limits and roles
 ```
 
 `darpan login` keeps a key for your user in `~/.config/darpan` (override with `DARPAN_CONFIG_DIR`), valid as long as an app sign-in. The key is not tied to a tenant: each call runs in the tenant you chose, and only in tenants you belong to. It reaches only an allowlist of methods: reads, run starters, and saving, running and scheduling tenant scripts (scripts and their deployments); `darpan api` lists them. Pick a tenant with `darpan tenant use <id>`, or pass `--tenant <id>` for one call.
@@ -67,17 +67,19 @@ darpan guide                         # the usual path, limits and roles
 | `darpan result <id\|file>` | Read a run's result, or only its differences |
 | `darpan audits` / `report` | The tenant's audits; an audit's report for one morning, as the audit page shows it |
 | `darpan findings list` / `findings show <id>` | Audit findings, filtered and paged; one finding in full, every record field the page shows |
-| `darpan findings by-order` / `findings recheck <id>` | Every open finding past the report's 50: one row per order (its lines folded in), one per return or credit memo; acknowledged rows only with `--state acknowledged` or `all`. Re-check one finding now (the page's Re-check) |
+| `darpan findings by-order` / `findings recheck <id>` | Every open finding past the report's 50: one row per order (its lines folded in), one per return or credit memo; acknowledged rows only with `--state acknowledged` or `all`. Re-check one finding now (the page's Re-check): waits until its run is over, then says whether the record was read again |
 | `darpan audit settings` / `audit progress` | An audit's statements, checks and schedule; what its checks are doing while it runs |
 | `darpan audit extracts --check C --period P [--system S]` | What each system's read wrote for a check on one morning; `--system` returns that file |
 | `darpan month export --month YYYY-MM` | A month's open findings as one JSON document |
 | `darpan lookup <id> [--all]` | Follow an order id through Shopify, HotWax and NetSuite, with its open findings; order facts by default, customer details with `--all` |
+| `darpan data` / `data <from>` | The data Darpan already holds (kept copies, saved run results, audit findings and reports), and one source's field names |
+| `darpan data query --from <from> --fields a,b` | A one-off question over that data, without calling a client system: `--where`, `--group-by` with `--measures`, `--order-by`, `--last-days`, `--script` or `--script-file` (JEXL over `input.rows`), or `--read <json>` (200 rows by default, 2,000 at most; 60 runs an hour; needs edit access) |
 | `darpan query run --connection <id>` | A fresh read-only SuiteQL or GraphQL question to one system (200 rows by default, 2,000 at most). When two systems share an id, name the system: `--connection shopify:100003` (also `netsuite:`, `hotwax:`; `describe` takes the same form) |
 | `darpan conclusions show\|save\|code` / `automation sync <id>` | A run's cause tree: read it, replace it (preview first, `--yes` saves), add a cause code; copy a run's sources and filters onto its automation |
 | `darpan cause add` / `cause expect` / `cause propose` | Propose a cause for a finding (from the person's own words), mark causes expected, or any other audit change; planned and backtested on the server, nothing changes yet |
 | `darpan change list` / `change show <id>` | Proposals; one with its before and after, how many findings move, and values to confirm |
 | `darpan change apply <id> --yes --plan <hash> [--confirm …]` / `change reject` / `change revert` | Make a proposal as shown (a config version you can revert), decline it, or propose undoing it |
-| `darpan findings lookalikes <id>` / `findings recheck --audit A --period P [--statement S]` | A finding's look-alikes by cause; re-check every open finding of a statement after a change |
+| `darpan findings lookalikes <id>` / `findings recheck --audit A --period P [--statement S]` | A finding's look-alikes by cause; re-check every open finding of a statement after a change, wait for the runs, and name the findings that were not read again (`--timeout` seconds, 900 by default) |
 | `darpan config restore <versionId> [--yes --plan <hash>]` | Put the tenant's config back to an earlier version: the preview answers a planHash, and `--yes --plan <hash>` restores exactly that plan |
 | `darpan mcp` / `darpan guide` | Serve every command as MCP tools over stdio; print the guide |
 

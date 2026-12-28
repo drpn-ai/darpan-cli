@@ -1,7 +1,7 @@
 [
   {
     "method": "facade.AgentFacadeServices.list#AgentQueryLogs",
-    "description": "List the fresh queries agents sent to this tenant's systems, newest first. Tenant admins only.",
+    "description": "List the fresh queries agents sent to this tenant's systems and the insights people ran by hand on its data in Darpan (systemEnumId DARPAN, DAR-BE-570), newest first. Tenant admins only.",
     "writes": false,
     "inputs": [
       {
@@ -86,7 +86,7 @@
   },
   {
     "method": "facade.AuditFacadeServices.get#AuditFinding",
-    "description": "One finding (darpan.audit.finding/v1): records, evidence, fix and history, as the assembler writes it.",
+    "description": "One finding (darpan.audit.finding/v1): records, evidence, fix and history, as the assembler writes it. It may carry cardFacts [label, value, since, sinceWords]: the fields picked for its card with their values from the finding's stored records, the triage's for an Unexplained finding, else its cause's own. Absent when empty.",
     "writes": false,
     "inputs": [
       {
@@ -255,7 +255,7 @@
   },
   {
     "method": "facade.AuditFacadeServices.verify#AuditFinding",
-    "description": "Re-checks one finding's record now: its check runs for that record only, each system read by key, and the ledger closes the finding if the problem is gone or refreshes it with today's cause. Submitted to the background; get#AuditFinding shows the result once lastChecked moves. Writes no check run, so the check's health and its next read are unchanged.",
+    "description": "Re-checks one finding's record now: its check runs for that record only, each system read by key, and the ledger closes the finding if the problem is gone or refreshes it with today's cause. Submitted to the background; get#AuditFinding shows the result once lastChecked moves, and get#AuditRecheckProgress (findingId, since: checkedSince) says when the run is over and whether the record was read. Writes no check run, so the check's health and its next read are unchanged.",
     "writes": true,
     "inputs": [
       {
@@ -467,7 +467,7 @@
   },
   {
     "method": "facade.NetSuiteQueryFacadeServices.preview#NsSuiteQlSourceQuery",
-    "description": "DAR-UI-064. Runs a query as submitted (nothing is saved) against NetSuite for one day and answers its first rows as records with the SuiteQL sent. Read-only, one page. Same validation as save.",
+    "description": "DAR-UI-064. Runs a query as submitted (nothing is saved) against NetSuite for one day and answers its first rows as records with the SuiteQL sent. Read-only, one page. Same validation as save, so it takes every field save validates (DAR-BE-520).",
     "writes": false,
     "inputs": [
       {
@@ -499,11 +499,67 @@
         "required": false
       },
       {
+        "name": "absentChildRecordType",
+        "required": false
+      },
+      {
+        "name": "presentChildRecordType",
+        "required": false
+      },
+      {
+        "name": "requireFulfillableOpenLine",
+        "required": false
+      },
+      {
+        "name": "requireOverdueShipDate",
+        "required": false
+      },
+      {
+        "name": "pendingStates",
+        "required": false
+      },
+      {
+        "name": "statesExpectingShipment",
+        "required": false
+      },
+      {
+        "name": "statesExpectingInvoice",
+        "required": false
+      },
+      {
+        "name": "disallowedStates",
+        "required": false
+      },
+      {
+        "name": "overdueExcludedShipMethods",
+        "required": false
+      },
+      {
+        "name": "requireParentRecordType",
+        "required": false
+      },
+      {
+        "name": "amountColumn",
+        "required": false
+      },
+      {
+        "name": "minAmount",
+        "required": false
+      },
+      {
         "name": "joinKeyFieldName",
         "required": false
       },
       {
         "name": "originFieldName",
+        "required": false
+      },
+      {
+        "name": "lineKeyColumn",
+        "required": false
+      },
+      {
+        "name": "usedTransactionTypes",
         "required": false
       },
       {
@@ -1068,7 +1124,7 @@
   },
   {
     "method": "facade.RunConclusionFacadeServices.save#RunConclusions",
-    "description": "Replaces a run's conclusion tree: [{key, parent, conclusion, bucket, question, outcome, engine, suggestedFilterJson, owner, fixedWhen, fixWhere, fixOwner, headline, conditions: [{subject, presence, keyScope, quantifier, field, operator, values, checkLabel}]}]. All or nothing; an empty list clears it, absent keeps it (DAR-BE-198: lookups can be set alone). A node that does not name outcome (HIDE, EXPECTED), engine (BRAIN), suggestedFilterJson or owner keeps its rule's: same key, same conclusion. owner (DAR-BE-444): on an EXPECTED \"not mine\" node, the checkCode of this tenant's check that reports its rows. fixedWhen, fixWhere (OMS, NETSUITE, SHOPIFY), fixOwner, headline (DAR-BE-448): what a finding this cause explains shows in place of the check's (Fixed when, where and owner while the node's fix shows; the headline when the finding is seen); a node that does not name one keeps its rule's, a blank clears it.",
+    "description": "Replaces a run's conclusion tree: [{key, parent, conclusion, bucket, question, outcome, engine, suggestedFilterJson, owner, fixedWhen, fixWhere, fixOwner, headline, facts, conditions: [{subject, presence, keyScope, quantifier, field, operator, values, checkLabel}]}]. All or nothing; an empty list clears it, absent keeps it (DAR-BE-198: lookups can be set alone). A node that does not name outcome (HIDE, EXPECTED), engine (BRAIN), suggestedFilterJson or owner keeps its rule's: same key, same conclusion. owner (DAR-BE-444): on an EXPECTED \"not mine\" node, the checkCode of this tenant's check that reports its rows. fixedWhen, fixWhere (OMS, NETSUITE, SHOPIFY), fixOwner, headline (DAR-BE-448): what a finding this cause explains shows in place of the check's (Fixed when, where and owner while the node's fix shows; the headline when the finding is seen); a node that does not name one keeps its rule's, a blank clears it. facts (DAR-BE-523): the fields this cause's card shows, at most 4 [{path file1.x or file2.x, label, since, sinceWords}], plain words (no number, address or code); a node that does not name them keeps its rule's, an empty list clears them.",
     "writes": true,
     "inputs": [
       {
@@ -1311,7 +1367,7 @@
   },
   {
     "method": "facade.TenantScriptFacadeServices.create#TenantQueryProposal",
-    "description": "A query proposed for the active tenant (by the agent or a person): its read is checked against get#TenantQueryCatalog and, when every source and field is in it, the query runs on the tenant's data so its result can be shown first. Nothing is saved; accepting it is save#TenantQuery. status: PROPOSED or REFUSED (code NOT_KEPT, UNKNOWN_SOURCE or INVALID_READ, with the field). Needs edit access.",
+    "description": "A query proposed for the active tenant (by the agent or a person): its read is checked against get#TenantQueryCatalog and, when every source and field is in it, the query runs on the tenant's data so its result can be shown first. Nothing is saved; accepting it is save#TenantQuery. status: PROPOSED or REFUSED (code NOT_KEPT, UNKNOWN_SOURCE or INVALID_READ, with the field; THROTTLED or NOT_RECORDED). Recorded and limited as run#TenantQuery is, with which it shares the hour. Needs edit access.",
     "writes": true,
     "inputs": [
       {
@@ -1361,6 +1417,21 @@
     "inputs": []
   },
   {
+    "method": "facade.TenantScriptFacadeServices.get#TenantQuerySourceFields",
+    "description": "DAR-BE-570. The field names one of the active tenant's kept datasets or saved run results has, as a read names them. source is dataset or runResult. Needs edit access, as running does.",
+    "writes": false,
+    "inputs": [
+      {
+        "name": "source",
+        "required": false
+      },
+      {
+        "name": "sourceId",
+        "required": false
+      }
+    ]
+  },
+  {
     "method": "facade.TenantScriptFacadeServices.list#TenantQueries",
     "description": "The active tenant's queries by name, with the fn: library and the QUERY limits for the editor, and the signed-in user's pinned queries for this tenant (pin order; a deleted query drops out).",
     "writes": false,
@@ -1379,7 +1450,7 @@
   },
   {
     "method": "facade.TenantScriptFacadeServices.run#TenantQuery",
-    "description": "Run a saved query, or the read and script given, on the active tenant's data now. Nothing is sent. Needs edit access.",
+    "description": "Run a saved query, or the read and script given, on the active tenant's data now. Nothing is sent. Needs edit access. A read given with no script answers its rows as they are, one file per input (at most 5 inputs), even when a saved query is named. Every run is recorded (list#AgentQueryLogs), and one person may make 60 an hour in a tenant: refused and failed runs count; one turned away by a busy server before it read anything, or by the limit, does not. Past three times that many attempts in the hour, whatever became of them, the answer is THROTTLED and nothing more is recorded. The read is checked against get#TenantQueryCatalog before it runs (DAR-BE-570).",
     "writes": true,
     "inputs": [
       {
@@ -1393,12 +1464,16 @@
       {
         "name": "scriptBody",
         "required": false
+      },
+      {
+        "name": "maxRows",
+        "required": false
       }
     ]
   },
   {
     "method": "facade.TenantScriptFacadeServices.run#TenantQuerySchedule",
-    "description": "Run a schedule now: a preview by default (nothing sent); send=true delivers it and records the run. Only its owner can run it by hand.",
+    "description": "Run a schedule now: a preview by default (nothing sent), any tenant admin's, recorded and limited as run#TenantQuery is (DAR-BE-570); send=true, its owner's only, delivers it and records the run on the schedule.",
     "writes": true,
     "inputs": [
       {
@@ -1413,7 +1488,7 @@
   },
   {
     "method": "facade.TenantScriptFacadeServices.save#TenantQuery",
-    "description": "Create or update one of the active tenant's queries: a read over its kept data and Darpan results, and a JEXL script (profile QUERY). The script must parse and run on its sample; the read's sources must exist. Needs edit access to the tenant.",
+    "description": "Create or update one of the active tenant's queries: a read over its kept data and Darpan results, and a JEXL script (profile QUERY). The script must parse and run on its sample; the read's sources must exist. Without a script, give a read of at most 5 inputs: the insight answers every row of it, and its scriptBody is answered empty. On an update, scriptBody left out keeps a written script and writes a plain one again from the read given; given blank, the script is cleared (DAR-BE-570). No input is named run. Needs edit access to the tenant.",
     "writes": true,
     "inputs": [
       {
@@ -1434,7 +1509,7 @@
       },
       {
         "name": "scriptBody",
-        "required": true
+        "required": false
       },
       {
         "name": "sampleInputJson",
@@ -1646,16 +1721,20 @@
   },
   {
     "method": "facade.AuditFacadeServices.get#AuditRecheckProgress",
-    "description": "How far a verify#AuditFindings has come: of the audit's findings in the period (one statement or all), how many were checked since `since`, and how many of those are now closed. A finding whose read did not finish is never counted, so the caller stops waiting after its own limit.",
+    "description": "How far a verify#AuditFindings, or one finding's verify#AuditFinding, has come: of the audit's findings in the period (one statement or all), or of the finding given, how many were checked since `since`, and how many of those are now closed. Poll until running is false; notCheckedIds then names the open findings that were not read again (both systems' filters set the record aside, its read failed, or no run was sent for it).",
     "writes": false,
     "inputs": [
       {
+        "name": "findingId",
+        "required": false
+      },
+      {
         "name": "audit",
-        "required": true
+        "required": false
       },
       {
         "name": "period",
-        "required": true
+        "required": false
       },
       {
         "name": "statement",
@@ -1772,7 +1851,7 @@
   },
   {
     "method": "facade.AuditFacadeServices.verify#AuditFindings",
-    "description": "Re-checks every open finding of one statement, or of the whole audit, in one period now: one run per automation reads all their records by key in each system, and the ledger closes each finding whose problem is gone or refreshes it with today's cause. Submitted to the background; get#AuditRecheckProgress counts the findings checked since checkedSince. Writes no check run, so the checks' health and next read are unchanged. Findings whose check has no automation yet are skipped (counted in skipped).",
+    "description": "Re-checks every open finding of one statement, or of the whole audit, in one period now: one run per automation reads all their records by key in each system, and the ledger closes each finding whose problem is gone or refreshes it with today's cause. Submitted to the background; get#AuditRecheckProgress counts the findings checked since checkedSince and names those not read. Writes no check run, so the checks' health and next read are unchanged. Findings no run was sent for are skipped (counted in skipped).",
     "writes": true,
     "inputs": [
       {
@@ -3624,7 +3703,7 @@
   },
   {
     "method": "facade.AgentReadFacadeServices.get#RunTriageSorts",
-    "description": "DAR-BE-533. What the in-run triage made of a run result's Unexplained rows, read back: each row with its bucket and its sort (EXISTING_CAUSE, NEW_CAUSE, NEEDS_CODE, UNKNOWN, or none yet), the cause code, the reason, how many conditions it gave, the proposal it left, which triage sorted it (BACKEND or LOOPS) and when. counts and total cover every row; rows are only those of the sort asked for, at most maxRows. Only an EXISTING_CAUSE sort with conditions becomes a proposal, so this is where every other conclusion is read. Reads only. The ACTIVE tenant only; editors and admins, as proposals are. Another tenant's result reads as not found. Never the row's data hash (DRP-222).",
+    "description": "DAR-BE-533. What the in-run triage made of a run result's Unexplained rows, read back: each row with its bucket and its sort (EXISTING_CAUSE, NEW_CAUSE, NEEDS_CODE, UNKNOWN, or none yet), the cause code, the reason, how many conditions it gave, the proposal it left, which triage sorted it (BACKEND or LOOPS), when, and the \"Do this\" line it drafted (DAR-BE-523; null when none). counts and total cover every row; rows are only those of the sort asked for, at most maxRows. Only an EXISTING_CAUSE sort with conditions becomes a proposal, so this is where every other conclusion is read. Reads only. The ACTIVE tenant only; editors and admins, as proposals are. Another tenant's result reads as not found. Never the row's data hash (DRP-222).",
     "writes": false,
     "inputs": [
       {

@@ -236,7 +236,7 @@ test('findings --all stops when the cursor does not move', async () => {
   assert.match(r.stderr, /cursor did not move/)
 })
 
-// DAR-CLI-010: Gorjana's 149 pages drained the 1000-point bucket in ~19 back-to-back pages and the walk died exit 5.
+// DAR-CLI-010: a tenant's 149 pages drained the 1000-point bucket in ~19 back-to-back pages and the walk died exit 5.
 const costed = (reply: any, currentlyAvailable: number, requestedQueryCost = 51) => ({
   ...reply,
   extensions: { cost: { requestedQueryCost, actualQueryCost: requestedQueryCost, throttleStatus: { maximumAvailable: 1000, currentlyAvailable, restoreRate: 50 } } },
@@ -313,7 +313,7 @@ const SETTINGS = 'facade.AuditFacadeServices.get#AuditSettings'
 const EXTRACTS = 'facade.AuditFacadeServices.get#AuditCheckExtracts'
 const OUTPUT = 'facade.ReconciliationFacadeServices.get#GeneratedOutput'
 
-// DAR-BE-475 follow-up (NEW_ERA_CAPS): with no --audit a command uses the tenant's only audit, whatever its code.
+// DAR-BE-475 follow-up: with no --audit a command uses the tenant's only audit, whatever its code.
 const ONE_AUDIT = () => ({ ok: true, audits: [{ audit: { id: 'month-close', name: 'Month close', period: 'month' } }] })
 const sent = (r: { requests: any[] }, method: string) => r.requests.find((q) => q.method === method)!.params
 

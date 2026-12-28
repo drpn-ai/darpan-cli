@@ -1,7 +1,7 @@
 // darpan agent CLI: one command per task, JSON on stdout, `{error, next}` JSON on stderr, exit codes in rpc.ts.
 import { COMMANDS, matchCommand, spawnOpen, type Command, type Ctx } from './commands.ts'
 import { configDir, currentInstance, dropToken, loadConfig, saveConfig, type Instance } from './config.ts'
-import { CliError, EXIT, LOGIN_HINT, createSession, stripControl, type FetchLike } from './rpc.ts'
+import { CliError, EXIT, LOGIN_HINT, createSession, stripControl, usageError, type FetchLike } from './rpc.ts'
 import { realpathSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { GUIDE } from './guide.ts'
@@ -76,6 +76,43 @@ export function toArgs(command: Command, positionals: string[], flags: Flags): R
   return args
 }
 
+/** How many letters apart two flag names are. */
+function distance(a: string, b: string): number {
+  let row = Array.from({ length: b.length + 1 }, (_, j) => j)
+  for (let i = 1; i <= a.length; i += 1) {
+    const next = [i]
+    for (let j = 1; j <= b.length; j += 1) next[j] = Math.min(next[j - 1]! + 1, row[j]! + 1, row[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1))
+    row = next
+  }
+  return row[b.length]!
+}
+
+/** DAR-BE-570: for a strict command, the first thing on the line that would have been dropped without a word. */
+function refuseDropped(command: Command, argv: string[], rest: string[]): void {
+  const help = `run \`darpan ${command.name} --help\``
+  // A positional may be written as its flag too (`data --from x`); written both ways it is given twice.
+  const known = [...Object.keys(command.input.properties), 'tenant']
+  const words = new Set((command.positional ?? []).filter((_, i) => rest[i] !== undefined))
+  const seen = new Set<string>()
+  for (const [i, token] of argv.entries()) {
+    if (!token.startsWith('--') || token === '--') continue
+    const [flag, ...inline] = token.slice(2).split('=')
+    const name = camel(flag!)
+    if (!known.includes(name)) {
+      const other = COMMANDS.find((c) => c.name.startsWith(`${command.name} `) && name in c.input.properties)
+      const near = known.map(kebab).map((k) => ({ k, d: k.startsWith(flag!) ? 0 : distance(k, flag!) })).filter((n) => n.d <= 2).sort((a, b) => a.d - b.d)[0]
+      throw usageError(`--${flag} is not a flag of darpan ${command.name}.`, near ? `did you mean --${near.k}?` : other ? `--${flag} belongs to \`darpan ${other.name}\`` : help)
+    }
+    if (words.has(name)) throw usageError(`--${flag} is given twice: as a word and as a flag.`, `keep one of "${rest[command.positional!.indexOf(name)]}" or --${flag}`)
+    if (seen.has(name)) throw usageError(`--${flag} is given twice.`, 'give it once; join conditions with ";" in one --where, and list items with ","')
+    seen.add(name)
+    const value = inline.length ? inline.join('=') : argv[i + 1]
+    if (name === 'tenant' && (!value || value.startsWith('--'))) throw usageError('--tenant needs a value.', 'pass a tenant id from `darpan tenants`')
+  }
+  const extra = rest[command.positional?.length ?? 0]
+  if (extra !== undefined) throw usageError(`"${extra}" was not read: darpan ${command.name} has no place for that word.`, `quote a value that has spaces in it; ${help}`)
+}
+
 export function helpText(): string {
   return [
     'darpan <command> [--tenant <id>]',
@@ -83,7 +120,7 @@ export function helpText(): string {
     'Commands:',
     ...COMMANDS.map((c) => `  ${c.summary}`),
     '  guide   how to use darpan well (the usual path, limits, roles)',
-    '  mcp     serve every command above as MCP tools over stdio (claude mcp add darpan -- darpan mcp)',
+    '  mcp     serve every command above as MCP tools over stdio (claude mcp add --scope user darpan -- darpan mcp)',
     '',
     'darpan <command> --help shows one command\'s flags.',
     'Output is JSON on stdout. Errors are JSON on stderr: {"error": ..., "next": ...}.',
@@ -194,7 +231,7 @@ export async function run(argv: string[], options: RunOptions): Promise<RunOutpu
     return { exitCode: EXIT.ok, stdout: asked ? commandHelp(asked.command) : helpText(), stderr: '' }
   }
   if (first.positionals[0] === 'guide') return { exitCode: EXIT.ok, stdout: GUIDE, stderr: '' }
-  if (first.positionals[0] === 'mcp') return fail('`darpan mcp` serves over stdio and is started by an MCP client.', EXIT.usage, 'run `claude mcp add darpan -- darpan mcp`')
+  if (first.positionals[0] === 'mcp') return fail('`darpan mcp` serves over stdio and is started by an MCP client.', EXIT.usage, 'run `claude mcp add --scope user darpan -- darpan mcp`')
   const found = matchCommand(first.positionals)
   if (!found) return fail(`Unknown command "${first.positionals.join(' ')}".`, EXIT.usage, 'run `darpan --help`')
   let parsed: ReturnType<typeof parseArgs>
@@ -211,6 +248,7 @@ export async function run(argv: string[], options: RunOptions): Promise<RunOutpu
 
   let name = ''
   try {
+    if (command.strict) refuseDropped(command, argv, rest)
     const built = buildCtx(command, options, { tenant: typeof flags.tenant === 'string' ? flags.tenant : undefined, log })
     name = built.name
     const { ctx, config } = built

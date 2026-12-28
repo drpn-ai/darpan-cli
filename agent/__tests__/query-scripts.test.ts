@@ -146,7 +146,7 @@ const SAVED_RUNS = 'facade.ReconciliationFacadeServices.list#SavedRuns'
 const SH_SCHEMA = 'facade.ShopifyFacadeServices.get#ShopifyGraphqlSchema'
 const sharedId: Record<string, any> = {
   ...connections,
-  [OMS_LIST]: () => ({ ok: true, omsRestSourceConfigs: [{ omsRestSourceConfigId: '100003', description: 'Rails Prod' }] }),
+  [OMS_LIST]: () => ({ ok: true, omsRestSourceConfigs: [{ omsRestSourceConfigId: '100003', description: 'Acme Prod' }] }),
   [SH_LIST]: () => ({ ok: true, shopifyAuthConfigs: [{ shopifyAuthConfigId: '100003', description: 'Canada Prod' }] }),
   [OMS_QUERY]: () => ({ ok: true, data: {} }),
   [SH_QUERY]: () => ({ ok: true, data: { order: { name: '#1' } } }),
