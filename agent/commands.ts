@@ -342,6 +342,9 @@ const text = (value: unknown): string | undefined => (value === undefined || val
 /** A failure that must stop the command: not signed in, unreachable, throttled. Anything else can be reported per item. */
 const isHard = (error: unknown): boolean => !(error instanceof CliError) || [EXIT.unreachable, EXIT.unauthenticated, EXIT.throttled].includes(error.exitCode)
 
+/** An older instance also refuses at its CLI fence a method it does not list yet. */
+const isFencedMethod = (error: unknown): boolean => error instanceof CliError && /not available to (the darpan cli|a darpan loop)/i.test(error.message)
+
 /** The instance does not know the method (its system repo is not installed). */
 const isUnknownMethod = (error: unknown): boolean =>
   error instanceof CliError && error.exitCode === EXIT.failed && /no service|service .*not found|unknown (service|method)|could not find|no such|does not exist|not installed/i.test(error.message)
@@ -1189,8 +1192,7 @@ async function tenantScripts(ctx: Ctx, method: string, params: Row = {}): Promis
   try {
     return await ctx.session.call<Row>(`${TENANT_SCRIPTS}.${method}`, params)
   } catch (error) {
-    // an older instance also refuses at the CLI fence a method it does not list yet
-    if (error instanceof CliError && (isUnknownMethod(error) || /not available to the darpan cli/i.test(error.message))) {
+    if (error instanceof CliError && (isUnknownMethod(error) || isFencedMethod(error))) {
       throw new CliError(`${error.message} ${TOO_OLD}`, error.exitCode, TOO_OLD_NEXT)
     }
     // every run here sends a read, which only a server that cannot run one without a script answers with this
@@ -1353,7 +1355,7 @@ const CONCLUSIONS = 'facade.RunConclusionFacadeServices'
 const MAX_TREE = 500_000
 /** The node fields save#RunConclusions reads; `label` is the code's name, shown by `show`, never sent back. */
 const NODE_FIELDS = ['key', 'parent', 'conclusion', 'bucket', 'question', 'fix', 'outcome', 'engine', 'suggestedFilterJson', 'owner',
-  'fixedWhen', 'fixWhere', 'fixOwner', 'headline', 'carry', 'conditions'] as const
+  'fixedWhen', 'fixWhere', 'fixOwner', 'headline', 'facts', 'carry', 'conditions'] as const
 const CONDITION_FIELDS = ['subject', 'presence', 'keyScope', 'quantifier', 'field', 'operator', 'values', 'checkLabel'] as const
 
 const savedRunIdOf = (value: unknown, command: string): string => {
@@ -1397,6 +1399,17 @@ async function readTree(ctx: Ctx, savedRunId: string): Promise<Row> {
   return rest
 }
 
+/** DRP-258: the save's own checks, nothing written. A tree it would refuse throws in its words; false when this Darpan is too old to check. */
+async function checkTree(ctx: Ctx, savedRunId: string, conclusions: Row[]): Promise<boolean> {
+  try {
+    await ctx.session.call<Row>(`${CONCLUSIONS}.validate#RunConclusions`, { savedRunId, conclusions })
+    return true
+  } catch (error) {
+    if (isUnknownMethod(error) || isFencedMethod(error)) return false
+    throw error
+  }
+}
+
 const conclusionsShow: Command = {
   name: 'conclusions show',
   summary: 'conclusions show <savedRunId>          a run\'s conclusion tree, in the shape `conclusions save` takes',
@@ -1416,7 +1429,7 @@ const conclusionsSave: Command = {
   name: 'conclusions save',
   summary: 'conclusions save <savedRunId> (--file <json> | --tree <json>) [--yes]   replace a run\'s conclusion tree',
   description:
-    'Replaces a run\'s whole conclusion tree with the one given: the `conclusions` list from `conclusions show` (or that whole document), edited. Without --yes it only answers what would change, node by node (added, removed, changed fields); with --yes it saves. A node keeps its outcome, engine and suggested filter when it leaves them out (same key, same cause); outcome FIX is saved as blank (fix owed). Lookups and the Unexplained setting are left as they are. An empty tree is refused: clear a tree in the app. Changes are read by the next run; no sync is needed. Needs editor or admin.',
+    'Replaces a run\'s whole conclusion tree with the one given: the `conclusions` list from `conclusions show` (or that whole document), edited. Without --yes it only answers what would change, node by node (added, removed, changed fields), and fails in the words of the save when the save would refuse the tree (checked: false when this Darpan is too old to say); with --yes it saves. A node keeps its outcome, engine and suggested filter when it leaves them out (same key, same cause); outcome FIX is saved as blank (fix owed). Lookups and the Unexplained setting are left as they are. An empty tree is refused: clear a tree in the app. Changes are read by the next run; no sync is needed. Needs editor or admin.',
   input: {
     type: 'object',
     properties: {
@@ -1450,7 +1463,10 @@ const conclusionsSave: Command = {
     const before = asRows(((await readTree(ctx, savedRunId)).conclusions as Row | undefined)?.conclusions)
     const changes = treeChanges(before, nodes)
     if (changes.added.length + changes.removed.length + changes.changed.length === 0) return { savedRunId, saved: false, note: 'Nothing would change.', ...changes }
-    if (args.yes !== true) return { savedRunId, saved: false, preview: true, ...changes, next: 'run it again with --yes to save' }
+    if (args.yes !== true) {
+      const checked = await checkTree(ctx, savedRunId, nodes)
+      return { savedRunId, saved: false, preview: true, checked, ...(checked ? {} : { note: 'This Darpan is too old to check the tree before saving it; the save may still refuse it.' }), ...changes, next: 'run it again with --yes to save' }
+    }
     await ctx.session.call<Row>(`${CONCLUSIONS}.save#RunConclusions`, { savedRunId, conclusions: nodes })
     return { savedRunId, saved: true, ...changes, next: `darpan conclusions show ${savedRunId}` }
   },

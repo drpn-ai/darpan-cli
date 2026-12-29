@@ -1161,6 +1161,21 @@
     ]
   },
   {
+    "method": "facade.RunConclusionFacadeServices.validate#RunConclusions",
+    "description": "DRP-258. Holds a conclusion tree, in the shape save#RunConclusions takes, to the checks of that save and writes nothing. A tree it would refuse answers the same error; ok when it would be saved. It does not check lookups, nor whether the caller may save.",
+    "writes": false,
+    "inputs": [
+      {
+        "name": "savedRunId",
+        "required": true
+      },
+      {
+        "name": "conclusions",
+        "required": false
+      }
+    ]
+  },
+  {
     "method": "facade.SearchFacadeServices.search#NavigationTargets",
     "description": "Search authorized Darpan records and return normalized navigation targets for Ask Darpan.",
     "writes": false,
@@ -1851,7 +1866,7 @@
   },
   {
     "method": "facade.AuditFacadeServices.verify#AuditFindings",
-    "description": "Re-checks every open finding of one statement, or of the whole audit, in one period now: one run per automation reads all their records by key in each system, and the ledger closes each finding whose problem is gone or refreshes it with today's cause. Submitted to the background; get#AuditRecheckProgress counts the findings checked since checkedSince and names those not read. Writes no check run, so the checks' health and next read are unchanged. Findings no run was sent for are skipped (counted in skipped).",
+    "description": "Re-checks every open finding of one statement, or of the whole audit, in one period now: one run per automation reads all their records by key in each system, and the ledger closes each finding whose problem is gone or refreshes it with today's cause. Submitted to the background; get#AuditRecheckProgress counts the findings checked since checkedSince and names those not read. Writes no check run, so the checks' health and next read are unchanged. Findings no run was sent for are skipped (counted in skipped). With orders (DAR-BE-579), those orders are checked instead, at any date and whether they have a finding or not: what is wrong with them is recorded in the period, under the day its next morning reports.",
     "writes": true,
     "inputs": [
       {
@@ -1864,6 +1879,10 @@
       },
       {
         "name": "statement",
+        "required": false
+      },
+      {
+        "name": "orders",
         "required": false
       }
     ]
@@ -3555,6 +3574,94 @@
     ]
   },
   {
+    "method": "facade.NewsFacadeServices.begin#NewsSignIn",
+    "description": "Begin connecting the caller's own account at a news source (a data source definition with a signIn block). Answers the source's address to open in the caller's browser; it works once, for ten minutes, and only in a browser signed in to Darpan as the caller. A connection that already works keeps working until the new sign-in is finished.",
+    "writes": true,
+    "inputs": [
+      {
+        "name": "dataSourceDefinitionId",
+        "required": true
+      }
+    ]
+  },
+  {
+    "method": "facade.NewsFacadeServices.delete#NewsSignIn",
+    "description": "Disconnect the caller's own account from a news source: its sign-in and every brand they ticked for it, in every tenant. Needs no role, so that whoever is no longer a super admin can still take their sign-in out of Darpan.",
+    "writes": true,
+    "inputs": [
+      {
+        "name": "dataSourceDefinitionId",
+        "required": true
+      }
+    ]
+  },
+  {
+    "method": "facade.NewsFacadeServices.list#NewsItems",
+    "description": "The active tenant's meetings that are over, newest first, read live from the news sources ticked for it. A loop gets them from everyone who ticked the tenant; a person from their own source only, and nothing when they connected none. A meeting that no ticked brand or several marked is counted, and shown to its own person. When a source cannot be read the whole call is an error.",
+    "writes": false,
+    "inputs": [
+      {
+        "name": "fromDate",
+        "required": false
+      }
+    ]
+  },
+  {
+    "method": "facade.NewsFacadeServices.list#NewsSources",
+    "description": "The news sources the caller may connect with their own account, and how their own sign-in stands. The source itself is not asked. Empty for who may not connect and is not connected, and where no return address is set.",
+    "writes": false,
+    "inputs": []
+  },
+  {
+    "method": "facade.NewsFacadeServices.list#NewsBrandChoices",
+    "description": "What the caller picks from for their own news source: each of their tenants, what would mark a meeting as its, and how many of their meetings of the last 30 days that finds, read live. Saves nothing: save#NewsBrand does, one tenant a call, with the marks given here. Super admins only.",
+    "writes": false,
+    "inputs": [
+      {
+        "name": "dataSourceDefinitionId",
+        "required": true
+      }
+    ]
+  },
+  {
+    "method": "facade.NewsFacadeServices.list#BusinessChanges",
+    "description": "The active tenant's business changes heard in meetings, the last heard first, for a loop and super admins: a brand's own users include the client's people. A meeting's ids, title, link and quote are given to its own person and to a loop; anyone else sees whose meeting it was and when.",
+    "writes": false,
+    "inputs": [
+      {
+        "name": "fromDate",
+        "required": false
+      }
+    ]
+  },
+  {
+    "method": "facade.NewsFacadeServices.save#NewsBrand",
+    "description": "What marks an item of the caller's own news source as the active tenant's, and whether Darpan may read it. Three comma lists, each replaced: names looked for in the title, guests known by name, and guests' email domains. Save a tenant that may not be read too: an item that is also its is then read for nobody. Nothing is saved when an entry would mark many companies (Inc., gmail.com) or is not a bare domain.",
+    "writes": true,
+    "inputs": [
+      {
+        "name": "dataSourceDefinitionId",
+        "required": true
+      },
+      {
+        "name": "mayRead",
+        "required": false
+      },
+      {
+        "name": "matchNames",
+        "required": false
+      },
+      {
+        "name": "guestNames",
+        "required": false
+      },
+      {
+        "name": "matchDomains",
+        "required": false
+      }
+    ]
+  },
+  {
     "method": "facade.TenantConfigFacadeServices.preview#TenantConfigRestore",
     "description": "What restoring one of the active tenant's config versions would do, writing nothing. What the version holds is put back; a statement added since is switched off and a check link added since removed; runs added since are kept. Pass planHash to restore#TenantConfigVersion to apply exactly this.",
     "writes": false,
@@ -3901,6 +4008,54 @@
       },
       {
         "name": "costMicroUsd",
+        "required": true
+      }
+    ],
+    "loopOnly": true
+  },
+  {
+    "method": "facade.NewsFacadeServices.get#NewsItemText",
+    "description": "One meeting's text, for a loop's session only, and only when the meeting is the active tenant's by its own title and guests. The text is not stored.",
+    "writes": false,
+    "inputs": [
+      {
+        "name": "userSourceConnectionId",
+        "required": true
+      },
+      {
+        "name": "itemId",
+        "required": true
+      }
+    ],
+    "loopOnly": true
+  },
+  {
+    "method": "facade.NewsFacadeServices.save#BusinessChanges",
+    "description": "For a loop's session only: save the business changes it heard in one meeting of a news source ticked for the active tenant. A change that names a businessChangeId is a second mention: it adds this meeting as a source, fills an empty date, and only when decided replaces dates and kind. If a new and a saved date cross, only the decided mention's dates stay, else the saved ones. All of a call is saved, or nothing.",
+    "writes": true,
+    "inputs": [
+      {
+        "name": "userSourceConnectionId",
+        "required": true
+      },
+      {
+        "name": "itemId",
+        "required": true
+      },
+      {
+        "name": "itemTitle",
+        "required": false
+      },
+      {
+        "name": "itemLink",
+        "required": false
+      },
+      {
+        "name": "itemDate",
+        "required": true
+      },
+      {
+        "name": "changes",
         "required": true
       }
     ],

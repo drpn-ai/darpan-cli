@@ -24,8 +24,8 @@ DARPAN_CLI_VERSION="0.1.0-dev"
 #
 # Pinning policy for reproducible installs:
 #   - The drpn-ai product repos are pinned to the release set production runs
-#     (darpan-docker-config docker/prod/Dockerfile at tag v3.21.0; Darpan 3.21.0
-#     + UI 4.16.0). darpan builds against moqui-jexl and moqui-rules, so they
+#     (darpan-docker-config docker/prod/Dockerfile at tag v3.22.0; Darpan 3.22.0
+#     + UI 4.17.0). darpan builds against moqui-jexl and moqui-rules, so they
 #     come first.
 #   - moqui-framework is the drpn-ai fork's `master`, as production builds it:
 #     upstream Moqui 4 plus Darpan's fixes, among them the 2 GB Groovy compile
@@ -39,14 +39,14 @@ REPO_MANIFEST='backend|darpan-backend|https://github.com/drpn-ai/moqui-framework
 component|moqui-sftp|https://github.com/moqui/moqui-sftp.git|v1.0.3
 component|moqui-jexl|https://github.com/drpn-ai/moqui-jexl.git|v0.3.0
 component|moqui-rules|https://github.com/drpn-ai/moqui-rules.git|v0.2.3
-component|darpan|https://github.com/drpn-ai/darpan.git|v3.21.0
-component|shopify-darpan|https://github.com/drpn-ai/shopify-darpan.git|v0.22.0
-component|netsuite-darpan|https://github.com/drpn-ai/netsuite-darpan.git|v0.17.0
-component|darpan-hotwax|https://github.com/drpn-ai/darpan-hotwax.git|v1.10.5
+component|darpan|https://github.com/drpn-ai/darpan.git|v3.22.0
+component|shopify-darpan|https://github.com/drpn-ai/shopify-darpan.git|v0.23.0
+component|netsuite-darpan|https://github.com/drpn-ai/netsuite-darpan.git|v0.18.0
+component|darpan-hotwax|https://github.com/drpn-ai/darpan-hotwax.git|v1.10.6
 component|database-darpan|https://github.com/drpn-ai/database-darpan.git|v0.5.0
-component|moqui-gql|https://github.com/drpn-ai/moqui-gql.git|v1.3.0
-component|darpan-agent|https://github.com/drpn-ai/darpan-agent.git|v0.13.0
-ui|darpan-ui|https://github.com/drpn-ai/darpan-ui.git|v4.16.0'
+component|moqui-gql|https://github.com/drpn-ai/moqui-gql.git|v1.3.1
+component|darpan-agent|https://github.com/drpn-ai/darpan-agent.git|v0.14.0
+ui|darpan-ui|https://github.com/drpn-ai/darpan-ui.git|v4.17.0'
 
 REQUIRED_JDK_MAJOR=21
 REQUIRED_NODE_MAJOR=20

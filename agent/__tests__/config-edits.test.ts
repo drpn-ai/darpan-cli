@@ -15,6 +15,7 @@ import { fakeBackend } from './fakeBackend.ts'
 
 const GET_TREE = 'facade.RunConclusionFacadeServices.get#RunConclusions'
 const SAVE_TREE = 'facade.RunConclusionFacadeServices.save#RunConclusions'
+const CHECK_TREE = 'facade.RunConclusionFacadeServices.validate#RunConclusions'
 const NEW_CODE = 'facade.RunConclusionFacadeServices.create#RunConclusionCode'
 const GET_AUTO = 'facade.ReconciliationFacadeServices.get#Automation'
 const SYNC_AUTO = 'facade.ReconciliationFacadeServices.sync#Automation'
@@ -48,11 +49,12 @@ test('conclusions save previews by default and saves only with --yes, without th
   const file = join(dir, 'tree.json')
   const edited = { ...tree().conclusions, conclusions: [{ ...node9, conditions: [{ ...storeCond, values: ['POS_COMPLETED', 'NO_SHIPPING'] }] }, node10] }
   writeFileSync(file, JSON.stringify(edited))
-  const preview = await go(['conclusions', 'save', 'RS_1', '--file', file], { [GET_TREE]: tree })
+  const preview = await go(['conclusions', 'save', 'RS_1', '--file', file], { [GET_TREE]: tree, [CHECK_TREE]: () => ({ ok: true }) })
   assert.equal(preview.exitCode, 0, preview.stderr)
   const p = JSON.parse(preview.stdout)
   assert.equal(p.saved, false)
   assert.equal(p.preview, true)
+  assert.equal(p.checked, true)
   assert.deepEqual(p.changed.map((c: any) => c.key), ['9'])
   assert.deepEqual(Object.keys(p.changed[0].fields), ['conditions'])
   assert.equal(p.unchanged, 1)
@@ -66,6 +68,31 @@ test('conclusions save previews by default and saves only with --yes, without th
   assert.ok(call.params.conclusions.every((n: any) => n.label === undefined), 'label is display only')
   assert.deepEqual(call.params.conclusions[0].conditions[0].values, ['POS_COMPLETED', 'NO_SHIPPING'])
   assert.equal(JSON.parse(saved.stdout).saved, true)
+})
+
+test('conclusions save without --yes is refused when the save would refuse it (DRP-258)', async () => {
+  const comma = JSON.stringify([{ ...node9, conditions: [{ ...storeCond, values: ['Smith, John'] }] }, node10])
+  const says = "'Sold in store': 'shipmentMethodTypeId' is needs values without commas."
+  const r = await go(['conclusions', 'save', 'RS_1', '--tree', comma], { [GET_TREE]: tree, [CHECK_TREE]: () => ({ ok: false, errors: [says] }) })
+  assert.equal(r.exitCode, EXIT.failed)
+  assert.ok(r.stderr.includes(says), r.stderr)
+  const asked = r.requests.find((q) => q.method === CHECK_TREE)!
+  assert.equal(asked.params.savedRunId, 'RS_1')
+  assert.deepEqual(asked.params.conclusions[0].conditions[0].values, ['Smith, John'], 'the check gets the tree as the save would')
+  assert.ok(!r.requests.some((q) => q.method === SAVE_TREE))
+})
+
+test('conclusions save previews on a Darpan that cannot check, and says it did not (DRP-258)', async () => {
+  const edited = JSON.stringify([{ ...node9, fix: 'New fix.' }, node10])
+  for (const refusal of [`${CHECK_TREE} is not available to the Darpan CLI; use the app.`, `${CHECK_TREE} is not available to a Darpan loop.`, `No service found ${CHECK_TREE}`]) {
+    const r = await go(['conclusions', 'save', 'RS_1', '--tree', edited], { [GET_TREE]: tree, [CHECK_TREE]: () => ({ rpcError: refusal }) })
+    assert.equal(r.exitCode, 0, r.stderr)
+    const p = JSON.parse(r.stdout)
+    assert.equal(p.preview, true)
+    assert.equal(p.checked, false, refusal)
+  }
+  const down = await go(['conclusions', 'save', 'RS_1', '--tree', edited], { [GET_TREE]: tree, [CHECK_TREE]: () => ({ rpcError: 'Internal error' }) })
+  assert.notEqual(down.exitCode, 0, 'any other failure is not passed off as a clean preview')
 })
 
 test('conclusions save refuses an empty or malformed tree, and saves nothing when nothing changes', async () => {
@@ -102,6 +129,25 @@ test('treeChanges sends carry and the finding fields, so a held cause or a fix o
     carry: { from: null, to: 'Y' }, fixedWhen: { from: null, to: 'Shopify shows it fulfilled' }, fixWhere: { from: null, to: 'SHOPIFY' },
     fixOwner: { from: null, to: 'Ops' }, headline: { from: null, to: 'On its way' } } }])
   assert.equal(treeChanges([held], [held]).unchanged, 1)
+})
+
+test('conclusions save keeps a cause\'s card lines when it moves to another key (DAR-BE-523)', async () => {
+  const facts = [{ path: 'file2.billed', label: 'Billed in NetSuite' }]
+  const withLines = { ...tree().conclusions, conclusions: [node9, { ...node10, facts }] }
+  const moved = JSON.stringify([node9, { ...node10, key: '11', facts }])
+  const r = await go(['conclusions', 'save', 'RS_1', '--tree', moved, '--yes'], { [GET_TREE]: () => ({ ok: true, conclusions: withLines }), [SAVE_TREE]: () => ({ ok: true }) })
+  assert.equal(r.exitCode, 0, r.stderr)
+  assert.deepEqual(r.requests.find((q) => q.method === SAVE_TREE)!.params.conclusions[1].facts, facts)
+  assert.deepEqual(treeChanges([{ ...node10, facts }], [{ ...node10, facts: [] }]).changed[0]!.fields, { facts: { from: facts, to: [] } }, 'the preview says so')
+})
+
+test('conclusions save sends every node field the server names, so a new one is never lost', () => {
+  const methods = JSON.parse(readFileSync(new URL('../allowed-methods.json', import.meta.url), 'utf8'))
+  const save = (Array.isArray(methods) ? methods : methods.methods).find((m: any) => m.method === SAVE_TREE)
+  const named = /\[\{(key, .*?), conditions:/.exec(save.description.replace(/\s+/g, ' '))![1]!.split(', ')
+  assert.ok(named.length > 10, named.join())
+  const node = Object.fromEntries(named.map((f: string) => [f, `x ${f}`]))
+  assert.deepEqual(named.filter((f: string) => treeChanges([], [node]).added[0]![f] === undefined), [])
 })
 
 test('treeChanges sends outcome FIX as blank, the fix-owed outcome save#RunConclusions takes (DAR-BE-513)', () => {
