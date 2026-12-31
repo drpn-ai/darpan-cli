@@ -785,17 +785,6 @@
     ]
   },
   {
-    "method": "facade.ReconciliationFacadeServices.get#Mapping",
-    "description": "Load one mapping with editable schema and field details for darpan-ui settings workflows.",
-    "writes": false,
-    "inputs": [
-      {
-        "name": "reconciliationMappingId",
-        "required": true
-      }
-    ]
-  },
-  {
     "method": "facade.ReconciliationFacadeServices.get#Reconciliation",
     "description": "DAR-UI-048. A run and its questions, in the active tenant.",
     "writes": false,
@@ -1415,6 +1404,21 @@
     ]
   },
   {
+    "method": "facade.TenantScriptFacadeServices.delete#TenantQueryFile",
+    "description": "DAR-BE-593: delete one file a schedule's fileDrop placed in a connected system's folder, named as Darpan named it. Only a file in Darpan's own log of the active tenant's drops can be named. It is deleted there for good. Needs tenant-admin access.",
+    "writes": true,
+    "inputs": [
+      {
+        "name": "fileName",
+        "required": true
+      },
+      {
+        "name": "deleteFolder",
+        "required": false
+      }
+    ]
+  },
+  {
     "method": "facade.TenantScriptFacadeServices.delete#TenantQuerySchedule",
     "description": "Delete one of the active tenant's query schedules. Needs tenant-admin access.",
     "writes": true,
@@ -1538,7 +1542,7 @@
   },
   {
     "method": "facade.TenantScriptFacadeServices.save#TenantQuerySchedule",
-    "description": "Create or update a schedule of one of the active tenant's queries: when (one of: daily at HH:mm, a cron, after one of the tenant's audits: afterAuditId, once each time the audit's run is done, or after one of the tenant's automations: afterAutomationId, once each time its run ends complete), in the tenant's zone, and where its answer goes (email addresses, a chat space, a webhook). An update that sends none of dailyAt, cronExpression, afterAuditId and afterAutomationId keeps the stored one; one that sends one replaces it. Whoever saves it owns it. Needs tenant-admin access.",
+    "description": "Create or update a schedule of one of the active tenant's queries: when (one of: daily at HH:mm, a cron, after one of the tenant's audits: afterAuditId, once each time the audit's run is done, or after one of the tenant's automations: afterAutomationId, once each time its run ends complete), in the tenant's zone, and where its answer goes (email addresses, a chat space, a connected system's folder, a webhook). An update that sends none of dailyAt, cronExpression, afterAuditId and afterAutomationId keeps the stored one; one that sends one replaces it. Whoever saves it owns it. Needs tenant-admin access.",
     "writes": true,
     "inputs": [
       {
@@ -1595,6 +1599,10 @@
       },
       {
         "name": "webhook",
+        "required": false
+      },
+      {
+        "name": "fileDrop",
         "required": false
       }
     ]
@@ -2017,25 +2025,6 @@
     ]
   },
   {
-    "method": "facade.JsonSchemaFacadeServices.validate#JsonTextAgainstSchema",
-    "description": "Validate JSON text against a saved schema.",
-    "writes": false,
-    "inputs": [
-      {
-        "name": "jsonText",
-        "required": true
-      },
-      {
-        "name": "jsonSchemaId",
-        "required": false
-      },
-      {
-        "name": "schemaName",
-        "required": false
-      }
-    ]
-  },
-  {
     "method": "facade.NetSuiteQueryFacadeServices.save#NsSuiteQlSourceQuery",
     "description": "Create or update a NetSuite SuiteQL check definition and its column projection. Rejects anything the extractor would reject, by running the extractor's own normalizeSpec over the submitted values before writing a row.",
     "writes": true,
@@ -2345,33 +2334,6 @@
     ]
   },
   {
-    "method": "facade.ReconciliationFacadeServices.create#Mapping",
-    "description": "Create a reconciliation mapping from two saved JSON schemas and selected id field paths.",
-    "writes": true,
-    "inputs": [
-      {
-        "name": "mappingName",
-        "required": true
-      },
-      {
-        "name": "schema1Id",
-        "required": true
-      },
-      {
-        "name": "schema2Id",
-        "required": true
-      },
-      {
-        "name": "schema1FieldPath",
-        "required": true
-      },
-      {
-        "name": "schema2FieldPath",
-        "required": true
-      }
-    ]
-  },
-  {
     "method": "facade.ReconciliationFacadeServices.create#RuleSetRun",
     "description": "Create a tenant-scoped saved run backed by one RuleSet compare scope and zero or more initial rules.",
     "writes": true,
@@ -2517,17 +2479,6 @@
     "inputs": [
       {
         "name": "automationId",
-        "required": true
-      }
-    ]
-  },
-  {
-    "method": "facade.ReconciliationFacadeServices.delete#GeneratedOutput",
-    "description": "Delete one scoped generated reconciliation diff output file.",
-    "writes": true,
-    "inputs": [
-      {
-        "name": "fileName",
         "required": true
       }
     ]
@@ -2881,17 +2832,6 @@
     ]
   },
   {
-    "method": "facade.ReconciliationFacadeServices.save#DashboardPinnedMappings",
-    "description": "Persist dashboard pinned reconciliation mappings for the authenticated user.",
-    "writes": true,
-    "inputs": [
-      {
-        "name": "pinnedReconciliationMappingIds",
-        "required": false
-      }
-    ]
-  },
-  {
     "method": "facade.ReconciliationFacadeServices.save#DashboardPinnedSavedRuns",
     "description": "Persist dashboard pinned saved runs for the authenticated user.",
     "writes": true,
@@ -3068,37 +3008,6 @@
       {
         "name": "stageReach",
         "required": false
-      }
-    ]
-  },
-  {
-    "method": "facade.ReconciliationFacadeServices.save#Mapping",
-    "description": "Update an existing two-source mapping for darpan-ui settings workflows.",
-    "writes": true,
-    "inputs": [
-      {
-        "name": "reconciliationMappingId",
-        "required": true
-      },
-      {
-        "name": "mappingName",
-        "required": true
-      },
-      {
-        "name": "schema1Id",
-        "required": true
-      },
-      {
-        "name": "schema2Id",
-        "required": true
-      },
-      {
-        "name": "schema1FieldPath",
-        "required": true
-      },
-      {
-        "name": "schema2FieldPath",
-        "required": true
       }
     ]
   },
@@ -3597,7 +3506,7 @@
   },
   {
     "method": "facade.NewsFacadeServices.list#NewsItems",
-    "description": "The active tenant's meetings that are over, newest first, read live from the news sources ticked for it. A loop gets them from everyone who ticked the tenant; a person from their own source only, and nothing when they connected none. A meeting that no ticked brand or several marked is counted, and shown to its own person. When a source cannot be read the whole call is an error.",
+    "description": "The active tenant's meetings that are over, newest first, read live from the news sources ticked for it. A loop gets them from everyone who ticked the tenant; a person from their own source only, and nothing when they connected none. A meeting that no ticked brand or several marked is counted, and shown to its own person. Each day of a Slack channel read for the tenant (add#SlackReadChannel) is listed as a meeting too, for a loop and for who added the channel. When a source cannot be read the whole call is an error.",
     "writes": false,
     "inputs": [
       {
@@ -3662,6 +3571,38 @@
     ]
   },
   {
+    "method": "facade.NewsFacadeServices.add#SlackReadChannel",
+    "description": "Let Darpan read a channel of a connected Slack workspace for the active tenant: from then on, each day of it that is over is one of list#NewsItems. Super admins only. Slack is asked first: the app must be allowed to read messages (begin#SlackInstall with readMessages) and be in the channel. A channel can be read for one tenant only.",
+    "writes": true,
+    "inputs": [
+      {
+        "name": "slackInstallId",
+        "required": true
+      },
+      {
+        "name": "channelId",
+        "required": true
+      }
+    ]
+  },
+  {
+    "method": "facade.NewsFacadeServices.delete#SlackReadChannel",
+    "description": "Stop reading a Slack channel for the active tenant. The business changes already heard there stay. Asks for the tenant's write access only, so that a client can always end it.",
+    "writes": true,
+    "inputs": [
+      {
+        "name": "slackReadChannelId",
+        "required": true
+      }
+    ]
+  },
+  {
+    "method": "facade.NewsFacadeServices.list#SlackReadChannels",
+    "description": "The Slack channels Darpan reads for the active tenant, by name. Slack is not asked, and nothing said there is answered.",
+    "writes": false,
+    "inputs": []
+  },
+  {
     "method": "facade.TenantConfigFacadeServices.preview#TenantConfigRestore",
     "description": "What restoring one of the active tenant's config versions would do, writing nothing. What the version holds is put back; a statement added since is switched off and a check link added since removed; runs added since are kept. Pass planHash to restore#TenantConfigVersion to apply exactly this.",
     "writes": false,
@@ -3710,6 +3651,21 @@
     ]
   },
   {
+    "method": "facade.AgentChangeFacadeServices.get#AuditChangeExample",
+    "description": "DAR-UI-224: one record of the run that one of the active tenant's run triage drafts came from, with the draft's card lines filled in from it: file1Label, file2Label, count (the cause's records in that run), row (as get#GeneratedOutputDifferences gives it) and lines (label, value, since, sinceWords). Null when the run's result is gone or still being read, or holds no such record. Editors and admins only, as in the app.",
+    "writes": false,
+    "inputs": [
+      {
+        "name": "proposalId",
+        "required": true
+      },
+      {
+        "name": "conclusionCode",
+        "required": true
+      }
+    ]
+  },
+  {
     "method": "facade.AgentChangeFacadeServices.get#AuditChangeProposal",
     "description": "DAR-CLI-008: one of the active tenant's audit change proposals as a person reviews it (editors and admins, who are the only roles that reach proposals in the app): before and after, the backtest against the last run, unconfirmed values, and the planHash apply#AuditChange needs. DAR-OPS-034 (final review item 11): openRevertProposalId names the open revert of this proposal, if any (revert#AuditChange keeps one at a time), so a retry finds it exactly.",
     "writes": false,
@@ -3722,7 +3678,7 @@
   },
   {
     "method": "facade.AgentChangeFacadeServices.list#AuditChangeProposals",
-    "description": "DAR-CLI-008: the active tenant's audit change proposals, newest first, at most 100, without before/after. Editors and admins only, as in the app.",
+    "description": "DAR-CLI-008: the active tenant's audit change proposals, newest first, at most 500, without before/after. A run triage's draft also says what it holds (draft: adds, sentence, records, causes). Editors and admins only, as in the app.",
     "writes": false,
     "inputs": [
       {
@@ -3967,17 +3923,6 @@
     ]
   },
   {
-    "method": "facade.IdIndexFacadeServices.search#RecordIds",
-    "description": "Finds an id (any spelling: #GOR123, gor123, a Shopify gid) in the active tenant's ID index with one read, then follows the records it belongs to through the values they share (a HotWax order to its Shopify order, a NetSuite sales order to its fulfillments) up to 4 hops and 200 records. Identifiers only: no customer details or order contents.",
-    "writes": false,
-    "inputs": [
-      {
-        "name": "value",
-        "required": true
-      }
-    ]
-  },
-  {
     "method": "facade.AgentChangeFacadeServices.record#AgentUsage",
     "description": "DAR-BE-510. The model spend of a loop's run triage, put on the active tenant's agent ledger (an AgentTurn of role RUN_TRIAGE, outcome WRITER, started now), where the tenant's daily cost cap and spend views count it with the backend's own agent spend. The loop prices its call; the cost is kept as given. Only a loop key (LOOP scope) may call it, only for a tenant listed in darpan.agent.runTriage.loopsTenants, once per run result. Refused with nothing written when the run result is not the tenant's, role is not RUN_TRIAGE, source is not LOOPS, the model is blank or over 100 characters, a number is negative, tokens exceed 2,000,000 or the cost exceeds 5,000,000 micro-dollars. The ACTIVE tenant only (no tenant id is taken); a viewer is refused.",
     "writes": true,
@@ -4015,7 +3960,7 @@
   },
   {
     "method": "facade.NewsFacadeServices.get#NewsItemText",
-    "description": "One meeting's text, for a loop's session only, and only when the meeting is the active tenant's by its own title and guests. The text is not stored.",
+    "description": "One meeting's text, for a loop's session only, and only when the meeting is the active tenant's by its own title and guests; or what was said on one day in a Slack channel read for it. The text is not stored.",
     "writes": false,
     "inputs": [
       {
@@ -4031,7 +3976,7 @@
   },
   {
     "method": "facade.NewsFacadeServices.save#BusinessChanges",
-    "description": "For a loop's session only: save the business changes it heard in one meeting of a news source ticked for the active tenant. A change that names a businessChangeId is a second mention: it adds this meeting as a source, fills an empty date, and only when decided replaces dates and kind. If a new and a saved date cross, only the decided mention's dates stay, else the saved ones. All of a call is saved, or nothing.",
+    "description": "For a loop's session only: save the business changes it heard in one meeting of a news source ticked for the active tenant, or on one day of a Slack channel read for it. A change that names a businessChangeId is a second mention: it adds this meeting as a source, fills an empty date, and only when decided replaces dates and kind. If a new and a saved date cross, only the decided mention's dates stay, else the saved ones. All of a call is saved, or nothing.",
     "writes": true,
     "inputs": [
       {
